@@ -66,6 +66,7 @@ namespace AvirA
 		void RemoveAccount(const std::string& id);
 		void ClearAccounts();
 		std::string TokenFor(const std::string& id) const;
+		C_DiscordClient ClientFor(const std::string& id) const;
 
 		std::unordered_map<std::string, std::vector<std::string>> SavedPicks() const;
 		std::string PendingCleanGuild() const;

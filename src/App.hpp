@@ -2,6 +2,8 @@
 #include "Store.hpp"
 #include "Checker.hpp"
 #include "Nicks.hpp"
+#include "imgui.h"
+#include <memory>
 
 namespace AvirA
 {
@@ -14,6 +16,12 @@ namespace AvirA
 
 	private:
 		void DrawTopBar();
+		void DrawHeaderBar();
+		void DrawFooterBar();
+		void DrawResizeGrip();
+		void DrawLogin();
+		void DrawAccountPicker(const char* id, std::string& selected);
+		std::shared_ptr<C_DiscordClient> ActionClient(const std::string& account);
 		void DrawTracker();
 		void DrawSnipe();
 		void DrawSender();
@@ -157,6 +165,12 @@ namespace AvirA
 		bool m_rot_act_busy = false;
 		std::string m_cfg_status;
 		bool m_cfg_busy = false;
+		ImVec2 m_win_pos = ImVec2(60, 40);
+		ImVec2 m_win_size = ImVec2(1020, 680);
+		std::string m_raid_account;
+		std::string m_voice_account;
+		std::string m_server_account;
+		std::string m_snipe_account;
 		int m_rsp_cooldown = 4;
 		int m_rsp_delay = 2;
 		bool m_rsp_reply_mine = true;

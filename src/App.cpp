@@ -914,84 +914,93 @@ namespace AvirA
 		}).detach();
 	}
 
-	void C_App::DrawTopBar()
+	std::shared_ptr<C_DiscordClient> C_App::ActionClient(const std::string& account)
 	{
-		ImGui::BeginChild("top", ImVec2(0, 64), true);
-		ImGui::Text("AvirA Discord Tool");
-		ImGui::SameLine();
-		if (m_store.Logged())
+		return std::make_shared<C_DiscordClient>(m_store.ClientFor(account));
+	}
+
+	void C_App::DrawAccountPicker(const char* id, std::string& selected)
+	{
+		auto accounts = m_store.Accounts();
+		std::string preview = "Main account";
+		for (size_t i = 0; i < accounts.size(); i++)
 		{
-			ImGui::TextDisabled("%s  %s", m_store.MeName().c_str(), m_store.MeId().c_str());
-			auto accounts = m_store.Accounts();
-			if (accounts.size() > 1)
+			if (!selected.empty() && accounts[i].m_id == selected)
+				preview = accounts[i].m_name;
+		}
+		ImGui::PushItemWidth(170);
+		if (ImGui::BeginCombo(id, preview.c_str()))
+		{
+			if (ImGui::Selectable("Main account", selected.empty() || selected == m_store.MeId()))
+				selected.clear();
+			for (size_t i = 0; i < accounts.size(); i++)
 			{
-				ImGui::SameLine();
-				std::vector<const char*> names;
-				std::vector<std::string> keep;
-				for (size_t i = 0; i < accounts.size(); i++)
-					keep.push_back(accounts[i].m_name);
-				for (size_t i = 0; i < keep.size(); i++)
-					names.push_back(keep[i].c_str());
-				int current = 0;
-				for (size_t i = 0; i < accounts.size(); i++)
-				{
-					if (accounts[i].m_id == m_store.MeId())
-						current = (int)i;
-				}
-				m_account_index = current;
-				ImGui::PushItemWidth(140);
-				if (ImGui::Combo("##account", &m_account_index, names.data(), (int)names.size()))
-				{
-					if ((size_t)m_account_index < accounts.size() && accounts[m_account_index].m_id != m_store.MeId())
-					{
-						std::string token = accounts[m_account_index].m_token;
-						strncpy_s(m_token_edit, token.c_str(), sizeof(m_token_edit) - 1);
-						LogoutSession();
-						Login();
-					}
-				}
-				ImGui::PopItemWidth();
+				bool sel = !selected.empty() && selected == accounts[i].m_id;
+				if (ImGui::Selectable((accounts[i].m_name + "##acct" + accounts[i].m_id).c_str(), sel))
+					selected = accounts[i].m_id;
 			}
-			ImGui::SameLine(ImGui::GetWindowWidth() - 170);
-			float pulse = C_Theme::Pulse(NowMillis(), 0.6f);
-			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f + 0.4f * pulse, 0.9f, 0.45f, 1.0f));
-			ImGui::Text("online");
+			ImGui::EndCombo();
+		}
+		ImGui::PopItemWidth();
+	}
+
+	void C_App::DrawLogin()
+	{
+		ImVec2 avail = ImGui::GetContentRegionAvail();
+		float width = 360.0f;
+		ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + (avail.x - width) * 0.5f, avail.y * 0.16f));
+		ImGui::PushItemWidth(-1);
+		ImGui::InputTextWithHint("##login_token", "Paste token here", m_token_edit, sizeof(m_token_edit), ImGuiInputTextFlags_Password);
+		ImGui::PopItemWidth();
+		ImGui::Dummy(ImVec2(0, 6));
+		if (C_Theme::PrimaryButton("Connect##login", ImVec2(-1, 34)))
+			Login();
+		if (!m_login_error.empty())
+		{
+			if (g_font_small)
+				ImGui::PushFont(g_font_small);
+			ImGui::TextColored(ImVec4(1, 0.55f, 0.55f, 1), "%s", m_login_error.c_str());
+			if (g_font_small)
+				ImGui::PopFont();
+		}
+		auto accounts = m_store.Accounts();
+		if (!accounts.empty())
+		{
+			ImGui::Dummy(ImVec2(0, 10));
+			C_Theme::Divider();
+			if (g_font_small)
+				ImGui::PushFont(g_font_small);
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.45f));
+			ImGui::TextUnformatted("saved accounts");
 			ImGui::PopStyleColor();
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Exit"))
-				Logout();
-		}
-		else
-		{
-			ImGui::PushItemWidth(300);
-			ImGui::InputTextWithHint("##token", "Paste token here", m_token_edit, sizeof(m_token_edit), ImGuiInputTextFlags_Password);
-			ImGui::PopItemWidth();
-			ImGui::SameLine();
-			if (ImGui::Button("Login", ImVec2(90, 0)))
-				Login();
-			if (!m_login_error.empty())
+			if (g_font_small)
+				ImGui::PopFont();
+			for (size_t i = 0; i < accounts.size(); i++)
 			{
-				ImGui::SameLine();
-				ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "%s", m_login_error.c_str());
+				if (ImGui::Selectable((accounts[i].m_name + "  " + accounts[i].m_id + "##saved" + FormatU64(i)).c_str()))
+				{
+					strncpy_s(m_token_edit, accounts[i].m_token.c_str(), sizeof(m_token_edit) - 1);
+					Login();
+				}
 			}
 		}
-		ImGui::EndChild();
 	}
 
 	void C_App::DrawTracker()
 	{
+		C_Theme::PageTitle("Tracker", "watch profiles and catch every change");
 		ImGui::BeginChild("track_add", ImVec2(0, 96), true);
-		ImGui::Text("Tracker");
-		ImGui::TextDisabled("Add user id, tool remembers profile and logs every change");
-		ImGui::PushItemWidth(220);
+		C_Theme::SectionHeader("Tracker");
+		C_Theme::Help("Add user id, tool remembers profile and logs every change");
+		ImGui::PushItemWidth(190);
 		ImGui::InputTextWithHint("##uid", "User id, like 123456789", m_id_edit, sizeof(m_id_edit));
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		if (ImGui::Button("Watch", ImVec2(90, 0)))
+		if (ImGui::Button("Watch", ImVec2(84, 0)))
 			AddTracked();
 		ImGui::SameLine();
-		ImGui::PushItemWidth(140);
-		if (ImGui::SliderInt("Every, sec", &m_track_interval, 5, 120))
+		ImGui::PushItemWidth(130);
+		if (C_Theme::SliderInt("Every, sec", &m_track_interval, 5, 120))
 		{
 			m_store.Tracker()->SetInterval(m_track_interval);
 			m_store.Save();
@@ -999,7 +1008,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		bool running = m_store.Tracker()->Running();
-		if (C_Theme::FadedButton("##trackrun", running ? "Stop" : "Start", running, 90))
+		if (C_Theme::FadedButton("##trackrun", running ? "Stop" : "Start", running, 78))
 		{
 			if (running)
 				m_store.Tracker()->Stop();
@@ -1042,8 +1051,7 @@ namespace AvirA
 			ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "%s", m_track_error.c_str());
 		ImGui::EndChild();
 
-		ImGui::BeginChild("track_hook", ImVec2(0, 62), true);
-		ImGui::TextDisabled("Discord webhook for changes, empty = only in app");
+		ImGui::BeginChild("track_hook", ImVec2(0, 86), true);
 		ImGui::PushItemWidth(-110);
 		if (ImGui::InputTextWithHint("##hook", "https://discord.com/api/webhooks/...", m_hook_edit, sizeof(m_hook_edit)))
 		{
@@ -1053,14 +1061,15 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::TextDisabled(m_store.Tracker()->Webhook()->Enabled() ? "linked" : "off");
+		C_Theme::Help("Discord webhook for changes, empty = only in app");
 		ImGui::EndChild();
 
 		auto list = m_store.Tracker()->All();
 		if (list.empty())
 		{
-			ImGui::BeginChild("track_empty", ImVec2(0, 120), true);
-			ImGui::TextDisabled("Nobody watched yet. Paste an id above.");
-			ImGui::EndChild();
+			C_Theme::Card("track_empty_card", 96, nullptr, nullptr);
+			C_Theme::EmptyState("Nobody watched yet. Paste an id above.");
+			C_Theme::CardEnd();
 			return;
 		}
 		if (m_log_tab.empty() && !list.empty())
@@ -1131,7 +1140,7 @@ namespace AvirA
 		}
 		ImGui::Separator();
 		bool watch = current->m_watching;
-		if (ImGui::Checkbox(("Watching##" + current->m_id).c_str(), &watch))
+		if (C_Theme::Check(("Watching##" + current->m_id).c_str(), &watch))
 			m_store.Tracker()->SetWatching(current->m_id, watch);
 		ImGui::SameLine();
 		if (ImGui::SmallButton(("Remove##" + current->m_id).c_str()))
@@ -1174,8 +1183,9 @@ namespace AvirA
 
 	void C_App::DrawSender()
 	{
+		C_Theme::PageTitle("Sender", "messages, polls, templates to picked channels");
 		ImGui::BeginChild("send_box", ImVec2(0, 380), true);
-		ImGui::Text("Message");
+		C_Theme::SectionHeader("Message");
 		ImGui::InputTextMultiline("##msg", m_message_edit, sizeof(m_message_edit), ImVec2(-1, 60));
 		ImGui::PushItemWidth(-110);
 		bool submit_path = ImGui::InputTextWithHint("##file", "Path by hand, Enter to add", m_file_edit, sizeof(m_file_edit), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -1226,7 +1236,7 @@ namespace AvirA
 			}
 			if (i)
 				ImGui::SameLine();
-			if (ImGui::Checkbox((sender_accounts[i].m_name + "##sa" + sender_accounts[i].m_id).c_str(), &on))
+			if (C_Theme::Check((sender_accounts[i].m_name + "##sa" + sender_accounts[i].m_id).c_str(), &on))
 			{
 				std::vector<std::string> next = picked_accounts;
 				if (on)
@@ -1295,7 +1305,7 @@ namespace AvirA
 			ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "%s", m_send_token_error.c_str());
 		}
 		bool spam_on = m_spam_mode;
-		if (ImGui::Checkbox("Spam", &spam_on))
+		if (C_Theme::Check("Spam", &spam_on))
 		{
 			m_spam_mode = spam_on;
 			m_store.SetSpam(spam_on, m_spam_count, m_spam_delay, m_spam_numbers, m_spam_threads);
@@ -1305,7 +1315,7 @@ namespace AvirA
 		{
 			ImGui::SameLine();
 			ImGui::PushItemWidth(90);
-			if (ImGui::SliderInt("Times", &m_spam_count, 2, 50))
+			if (C_Theme::SliderInt("Times", &m_spam_count, 2, 50))
 			{
 				m_store.SetSpam(m_spam_mode, m_spam_count, m_spam_delay, m_spam_numbers, m_spam_threads);
 				m_store_dirty = true;
@@ -1313,7 +1323,7 @@ namespace AvirA
 			ImGui::PopItemWidth();
 			ImGui::SameLine();
 			ImGui::PushItemWidth(130);
-			if (ImGui::SliderInt("Delay ms", &m_spam_delay, 50, 10000))
+			if (C_Theme::SliderInt("Delay ms", &m_spam_delay, 50, 10000))
 			{
 				m_store.SetSpam(m_spam_mode, m_spam_count, m_spam_delay, m_spam_numbers, m_spam_threads);
 				m_store_dirty = true;
@@ -1321,7 +1331,7 @@ namespace AvirA
 			ImGui::PopItemWidth();
 			ImGui::SameLine();
 			ImGui::PushItemWidth(90);
-			if (ImGui::SliderInt("Threads", &m_spam_threads, 1, 4))
+			if (C_Theme::SliderInt("Threads", &m_spam_threads, 1, 4))
 			{
 				m_store.SetSpam(m_spam_mode, m_spam_count, m_spam_delay, m_spam_numbers, m_spam_threads);
 				m_store_dirty = true;
@@ -1329,23 +1339,23 @@ namespace AvirA
 			ImGui::PopItemWidth();
 			ImGui::SameLine();
 			bool numbers = m_spam_numbers;
-			if (ImGui::Checkbox("Numbers", &numbers))
+			if (C_Theme::Check("Numbers", &numbers))
 			{
 				m_spam_numbers = numbers;
 				m_store.SetSpam(m_spam_mode, m_spam_count, m_spam_delay, m_spam_numbers, m_spam_threads);
 				m_store_dirty = true;
 			}
 		}
-		ImGui::Checkbox("TTS", &m_send_tts);
+		C_Theme::Check("TTS", &m_send_tts);
 		ImGui::SameLine();
-		ImGui::TextDisabled("voice readout on receivers");
+		C_Theme::Help("voice readout on receivers");
 		ImGui::PushItemWidth(160);
 		const char* send_fx_names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
 		ImGui::Combo("##sendfx", &m_send_fx, send_fx_names, 9);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(110);
-		ImGui::SliderInt("Zalgo##sendz", &m_send_zalgo, 1, 10);
+		C_Theme::SliderInt("Zalgo##sendz", &m_send_zalgo, 1, 10);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Apply fx##send") && m_send_fx != 0)
@@ -1354,7 +1364,7 @@ namespace AvirA
 			strncpy_s(m_message_edit, fx.c_str(), sizeof(m_message_edit) - 1);
 		}
 		ImGui::SameLine();
-		ImGui::TextDisabled("transforms the message text in place");
+		C_Theme::Help("transforms the message text in place");
 		size_t picked = m_store.Spammer()->PickedCount();
 		std::string send_label = "Send to " + FormatU64(picked);
 		if (m_spam_busy)
@@ -1372,7 +1382,7 @@ namespace AvirA
 		}
 		else
 		{
-			if (ImGui::Button(send_label.c_str(), ImVec2(180, 0)))
+			if (C_Theme::PrimaryButton(send_label.c_str(), ImVec2(180, 0)))
 				SendSpam();
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Clear picks"))
@@ -1389,7 +1399,7 @@ namespace AvirA
 		else
 		{
 			ImGui::PushItemWidth(110);
-			if (ImGui::SliderInt("My last", &m_sender_del_count, 1, 50))
+			if (C_Theme::SliderInt("My last", &m_sender_del_count, 1, 50))
 			{
 				m_store.SetSenderDelCount(m_sender_del_count);
 				m_store_dirty = true;
@@ -1417,8 +1427,8 @@ namespace AvirA
 			ImGui::TextDisabled("%s", m_spam_error.c_str());
 		ImGui::EndChild();
 
-		ImGui::BeginChild("poll_box", ImVec2(0, 215), true);
-		ImGui::Text("Poll");
+		ImGui::BeginChild("poll_box", ImVec2(0, 300), true);
+		C_Theme::SectionHeader("Poll");
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextWithHint("##polltext", "Optional text above poll", m_poll_text, sizeof(m_poll_text));
 		ImGui::InputTextWithHint("##pollq", "Question", m_poll_q, sizeof(m_poll_q));
@@ -1448,10 +1458,10 @@ namespace AvirA
 		}
 		ImGui::TextDisabled("%d / 10", m_poll_n);
 		ImGui::PushItemWidth(110);
-		ImGui::SliderInt("Hours", &m_poll_hours, 1, 768);
+		C_Theme::SliderInt("Hours", &m_poll_hours, 1, 768);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		ImGui::Checkbox("Multi", &m_poll_multi);
+		C_Theme::Check("Multi", &m_poll_multi);
 		ImGui::SameLine();
 		if (m_poll_busy)
 		{
@@ -1461,15 +1471,15 @@ namespace AvirA
 		}
 		else
 		{
-			if (ImGui::Button("Send poll to picked", ImVec2(160, 0)))
+			if (C_Theme::PrimaryButton("Send poll to picked", ImVec2(160, 0)))
 				SendPoll();
 		}
 		if (!m_poll_error.empty())
 			ImGui::TextDisabled("%s", m_poll_error.c_str());
 		ImGui::EndChild();
 
-		ImGui::BeginChild("templates", ImVec2(0, 130), true);
-		ImGui::Text("Templates");
+		ImGui::BeginChild("templates", ImVec2(0, 170), true);
+		C_Theme::SectionHeader("Templates");
 		ImGui::PushItemWidth(160);
 		ImGui::InputTextWithHint("##tplname", "Name, empty for auto", m_tpl_name, sizeof(m_tpl_name));
 		ImGui::PopItemWidth();
@@ -1581,7 +1591,7 @@ namespace AvirA
 			if (open)
 			{
 				ImGui::BeginChild("rsp_top", ImVec2(0, 62), true);
-				ImGui::TextDisabled("Answers when someone replies to our messages or mentions us, powered by LLM");
+				C_Theme::Help("Answers when someone replies to our messages or mentions us, powered by LLM");
 				bool running = responder->Running();
 				if (C_Theme::FadedButton("##rsprun", running ? "Stop" : "Start", running, 90))
 				{
@@ -1612,7 +1622,7 @@ namespace AvirA
 				}
 				ImGui::SameLine();
 				ImGui::PushItemWidth(110);
-				if (ImGui::SliderInt("Every, sec", &m_rsp_interval, 2, 120))
+				if (C_Theme::SliderInt("Every, sec", &m_rsp_interval, 2, 120))
 				{
 					responder->SetInterval(m_rsp_interval);
 					m_store_dirty = true;
@@ -1620,7 +1630,7 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				ImGui::PushItemWidth(110);
-				if (ImGui::SliderInt("Cooldown s", &m_rsp_cooldown, 0, 120))
+				if (C_Theme::SliderInt("Cooldown s", &m_rsp_cooldown, 0, 120))
 				{
 					responder->SetCooldown(m_rsp_cooldown);
 					m_store_dirty = true;
@@ -1628,7 +1638,7 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				ImGui::PushItemWidth(110);
-				if (ImGui::SliderInt("Delay max s", &m_rsp_delay, 0, 15))
+				if (C_Theme::SliderInt("Delay max s", &m_rsp_delay, 0, 15))
 				{
 					responder->SetDelay(m_rsp_delay);
 					m_store_dirty = true;
@@ -1636,7 +1646,7 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				bool rsp_smart = responder->ReadDelay();
-				if (ImGui::Checkbox("Smart##rspsmart", &rsp_smart))
+				if (C_Theme::Check("Smart##rspsmart", &rsp_smart))
 				{
 					responder->SetReadDelay(rsp_smart);
 					m_store_dirty = true;
@@ -1700,7 +1710,7 @@ namespace AvirA
 				ImGui::Separator();
 				ImGui::Text("Models");
 				ImGui::SameLine();
-				ImGui::TextDisabled("Replies rotate through enabled models");
+				C_Theme::Help("Replies rotate through enabled models");
 				ImGui::BeginChild("rsp_models", ImVec2(0, 74), true);
 				auto models = responder->Llm().Models();
 				for (size_t i = 0; i < models.size(); i++)
@@ -1715,7 +1725,7 @@ namespace AvirA
 					ImGui::TextDisabled("%s", models[i].m_name.c_str());
 					ImGui::SameLine(ImGui::GetWindowWidth() - 40);
 					bool model_on = models[i].m_on;
-					if (ImGui::Checkbox(("##rspon" + FormatU64(i)).c_str(), &model_on))
+					if (C_Theme::Check(("##rspon" + FormatU64(i)).c_str(), &model_on))
 					{
 						responder->Llm().SetModelOn(i, model_on);
 						m_store_dirty = true;
@@ -1784,7 +1794,7 @@ namespace AvirA
 				ImGui::BeginChild("rsp_cfg", ImVec2(0, 430), true);
 				ImGui::Text("Persona prompt");
 				ImGui::SameLine();
-				ImGui::TextDisabled("empty = built-in casual user persona");
+				C_Theme::Help("empty = built-in casual user persona");
 				ImGui::PushItemWidth(-1);
 				if (ImGui::InputTextMultiline("##rspprompt", m_rsp_prompt, sizeof(m_rsp_prompt), ImVec2(-1, 46)))
 				{
@@ -1794,7 +1804,7 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::Separator();
 				bool rsp_reply = responder->ReplyMine();
-				if (ImGui::Checkbox("Reply to mine", &rsp_reply))
+				if (C_Theme::Check("Reply to mine", &rsp_reply))
 				{
 					responder->SetReplyMine(rsp_reply);
 					m_rsp_reply_mine = rsp_reply;
@@ -1802,7 +1812,7 @@ namespace AvirA
 				}
 				ImGui::SameLine();
 				bool rsp_mention = responder->MentionMe();
-				if (ImGui::Checkbox("Mention me", &rsp_mention))
+				if (C_Theme::Check("Mention me", &rsp_mention))
 				{
 					responder->SetMentionMe(rsp_mention);
 					m_rsp_mention_me = rsp_mention;
@@ -1810,7 +1820,7 @@ namespace AvirA
 				}
 				ImGui::SameLine();
 				bool rsp_typing = responder->TypingOn();
-				if (ImGui::Checkbox("Typing dots", &rsp_typing))
+				if (C_Theme::Check("Typing dots", &rsp_typing))
 				{
 					responder->SetTypingOn(rsp_typing);
 					m_rsp_typing = rsp_typing;
@@ -1820,7 +1830,7 @@ namespace AvirA
 				ImGui::TextDisabled("Ctx msgs:");
 				ImGui::SameLine();
 				ImGui::PushItemWidth(100);
-				if (ImGui::SliderInt("##rspctx", &m_rsp_context, 4, 40))
+				if (C_Theme::SliderInt("##rspctx", &m_rsp_context, 4, 40))
 				{
 					responder->SetContext(m_rsp_context);
 					m_store_dirty = true;
@@ -1828,13 +1838,13 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				bool rsp_summ = responder->SummaryOn();
-				if (ImGui::Checkbox("Summarize##rspsum", &rsp_summ))
+				if (C_Theme::Check("Summarize##rspsum", &rsp_summ))
 				{
 					responder->SetSummaryOn(rsp_summ);
 					m_store_dirty = true;
 				}
 				bool rsp_fillskip = responder->FillSkip();
-				if (ImGui::Checkbox("Skip fillers##rspfs", &rsp_fillskip))
+				if (C_Theme::Check("Skip fillers##rspfs", &rsp_fillskip))
 				{
 					responder->SetFillSkip(rsp_fillskip);
 					m_store_dirty = true;
@@ -1843,23 +1853,23 @@ namespace AvirA
 				ImGui::TextDisabled("Min len:");
 				ImGui::SameLine();
 				ImGui::PushItemWidth(90);
-				if (ImGui::SliderInt("##rspminlen", &m_rsp_min_len, 0, 50))
+				if (C_Theme::SliderInt("##rspminlen", &m_rsp_min_len, 0, 50))
 				{
 					responder->SetMinLen(m_rsp_min_len);
 					m_store_dirty = true;
 				}
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
-				ImGui::TextDisabled("ok/lol/ahah with no question = no answer");
+				C_Theme::Help("ok/lol/ahah with no question = no answer");
 				bool rsp_english = responder->English();
-				if (ImGui::Checkbox("English##rspe", &rsp_english))
+				if (C_Theme::Check("English##rspe", &rsp_english))
 				{
 					responder->SetEnglish(rsp_english);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
 				bool rsp_aitext = responder->AiText();
-				if (ImGui::Checkbox("AI style text##rspai", &rsp_aitext))
+				if (C_Theme::Check("AI style text##rspai", &rsp_aitext))
 				{
 					responder->SetAiText(rsp_aitext);
 					m_store_dirty = true;
@@ -1876,49 +1886,49 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				bool rsp_emojis = responder->Emojis();
-				if (ImGui::Checkbox("Emojis##rspem", &rsp_emojis))
+				if (C_Theme::Check("Emojis##rspem", &rsp_emojis))
 				{
 					responder->SetEmojis(rsp_emojis);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
 				bool rsp_lowercase = responder->Lowercase();
-				if (ImGui::Checkbox("Lowercase##rsplc", &rsp_lowercase))
+				if (C_Theme::Check("Lowercase##rsplc", &rsp_lowercase))
 				{
 					responder->SetLowercase(rsp_lowercase);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
 				bool rsp_varied = responder->Varied();
-				if (ImGui::Checkbox("No repeat##rspnr", &rsp_varied))
+				if (C_Theme::Check("No repeat##rspnr", &rsp_varied))
 				{
 					responder->SetVaried(rsp_varied);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
 				bool rsp_mirror = responder->Mirror();
-				if (ImGui::Checkbox("Mirror style##rspms", &rsp_mirror))
+				if (C_Theme::Check("Mirror style##rspms", &rsp_mirror))
 				{
 					responder->SetMirror(rsp_mirror);
 					m_store_dirty = true;
 				}
 				bool rsp_loose_tmp = responder->Loose();
-				if (ImGui::Checkbox("Context scan##rspls", &rsp_loose_tmp))
+				if (C_Theme::Check("Context scan##rspls", &rsp_loose_tmp))
 				{
 					responder->SetLoose(rsp_loose_tmp);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
-				ImGui::TextDisabled("also answer plain messages aimed at us in dialogue, no tag and no reply needed, model decides by context");
+				C_Theme::Help("also answer plain messages aimed at us in dialogue, no tag and no reply needed, model decides by context");
 				ImGui::SameLine();
 				bool rsp_mem = responder->MemOn();
-				if (ImGui::Checkbox("Memory##rspmem", &rsp_mem))
+				if (C_Theme::Check("Memory##rspmem", &rsp_mem))
 				{
 					responder->SetMemOn(rsp_mem);
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
-				ImGui::TextDisabled("remembers facts about people between days, cards grow as you talk and ride into every prompt");
+				C_Theme::Help("remembers facts about people between days, cards grow as you talk and ride into every prompt");
 				const char* rsp_filter_names[] = { "Filter: off", "Filter: blacklist", "Filter: whitelist" };
 				int rsp_fm = responder->FilterMode();
 				ImGui::PushItemWidth(140);
@@ -1934,20 +1944,20 @@ namespace AvirA
 				bool rsp_fids = ImGui::InputTextWithHint("##rspfids", "user ids for the filter, comma separated", m_rsp_filter_ids, sizeof(m_rsp_filter_ids));
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
-				ImGui::TextDisabled("blacklist = never answer them, whitelist = only them");
+				C_Theme::Help("blacklist = never answer them, whitelist = only them");
 				if (rsp_fids)
 					responder->SetFilterIds(SplitIds(m_rsp_filter_ids));
 				bool rsp_dm = responder->DmOn();
-				if (ImGui::Checkbox("DM mode##rspdm", &rsp_dm))
+				if (C_Theme::Check("DM mode##rspdm", &rsp_dm))
 				{
 					responder->SetDmOn(rsp_dm);
 					m_rsp_dm_on = rsp_dm;
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
-				ImGui::TextDisabled("answers personal messages in private chats, every message counts as addressed");
+				C_Theme::Help("answers personal messages in private chats, every message counts as addressed");
 				bool rsp_judge = responder->JudgeOn();
-				if (ImGui::Checkbox("Judge##rspjudge", &rsp_judge))
+				if (C_Theme::Check("Judge##rspjudge", &rsp_judge))
 				{
 					responder->SetJudgeOn(rsp_judge);
 					m_rsp_judge_on = rsp_judge;
@@ -1958,11 +1968,11 @@ namespace AvirA
 				bool rsp_jmodel = ImGui::InputTextWithHint("##rspjmodel", "judge model (empty = rotation)", m_rsp_judge_model, sizeof(m_rsp_judge_model));
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
-				ImGui::TextDisabled("second call reviews replies: robotic, revealing or duplicate -> rewrite");
+				C_Theme::Help("second call reviews replies: robotic, revealing or duplicate -> rewrite");
 				if (rsp_jmodel)
 					responder->SetJudgeModel(m_rsp_judge_model);
 				bool rsp_vision = responder->VisionOn();
-				if (ImGui::Checkbox("Vision##rspvis", &rsp_vision))
+				if (C_Theme::Check("Vision##rspvis", &rsp_vision))
 				{
 					responder->SetVisionOn(rsp_vision);
 					m_rsp_vision_on = rsp_vision;
@@ -1981,14 +1991,14 @@ namespace AvirA
 				ImGui::PopItemWidth();
 				ImGui::SameLine();
 				bool rsp_voice = responder->VoiceReply();
-				if (ImGui::Checkbox("Voice reply##rspvr", &rsp_voice))
+				if (C_Theme::Check("Voice reply##rspvr", &rsp_voice))
 				{
 					responder->SetVoiceReply(rsp_voice);
 					m_rsp_voice_reply = rsp_voice;
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
-				ImGui::TextDisabled("vision reads attached images, text fx transforms replies (ghost sends invisible), voice reply speaks TTS after text");
+				C_Theme::Help("vision reads attached images, text fx transforms replies (ghost sends invisible), voice reply speaks TTS after text");
 				ImGui::PushItemWidth(220);
 				bool rsp_kw_submit = ImGui::InputTextWithHint("##rspkw", "Keyword filter, Enter to add (empty = answer all)", m_rsp_keyword, sizeof(m_rsp_keyword), ImGuiInputTextFlags_EnterReturnsTrue);
 				ImGui::PopItemWidth();
@@ -2034,7 +2044,7 @@ namespace AvirA
 					}
 					if (i)
 						ImGui::SameLine();
-					if (ImGui::Checkbox((rsp_accounts[i].m_name + "##rra" + rsp_accounts[i].m_id).c_str(), &on))
+					if (C_Theme::Check((rsp_accounts[i].m_name + "##rra" + rsp_accounts[i].m_id).c_str(), &on))
 					{
 						std::vector<std::string> next = rsp_picked;
 						if (on)
@@ -2068,7 +2078,7 @@ namespace AvirA
 				{
 					bool watched = responder->IsWatched(rsp_channels[i].m_id);
 					std::string label = "#" + rsp_channels[i].m_name + "##rw" + rsp_channels[i].m_id;
-					if (ImGui::Checkbox(label.c_str(), &watched))
+					if (C_Theme::Check(label.c_str(), &watched))
 					{
 						responder->SetWatch(rsp_channels[i].m_id, watched);
 						m_store_dirty = true;
@@ -2112,7 +2122,7 @@ namespace AvirA
 		}
 
 		ImGui::BeginChild("send_list", ImVec2(0, 300), true);
-		ImGui::Text("Servers and channels");
+		C_Theme::SectionHeader("Servers and channels");
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Reload servers"))
 			RefreshSender();
@@ -2167,7 +2177,7 @@ namespace AvirA
 				{
 					bool picked = k < entry.m_picked.size() ? entry.m_picked[k] : false;
 					std::string label = "#" + entry.m_channels[k].m_name + " (" + C_DiscordClient::KindLabel(entry.m_channels[k].m_kind) + ")##" + entry.m_channels[k].m_id;
-					if (ImGui::Checkbox(label.c_str(), &picked))
+					if (C_Theme::Check(label.c_str(), &picked))
 					{
 						entry.m_picked[k] = picked;
 						m_store_dirty = true;
@@ -2188,6 +2198,7 @@ namespace AvirA
 
 	void C_App::DrawCleaner()
 	{
+		C_Theme::PageTitle("Cleaner", "find and wipe your messages by filters");
 		auto& entries = m_store.Spammer()->Entries();
 		if (m_clean_resolve && (!entries.empty() || m_clean_guild_id == "dm"))
 		{
@@ -2218,8 +2229,8 @@ namespace AvirA
 		const char* hours_labels[] = { "Any time", "Last hour", "Last 6 hours", "Last day", "Last week", "Last month" };
 		int hours_values[] = { 0, 1, 6, 24, 168, 720 };
 		ImGui::BeginChild("clean_filter", ImVec2(0, 180), true);
-		ImGui::Text("Cleaner");
-		ImGui::TextDisabled("Own server and channel picks, independent from Sender");
+		C_Theme::SectionHeader("Cleaner");
+		C_Theme::Help("Own server and channel picks, independent from Sender");
 		std::vector<const char*> guild_names;
 		guild_names.push_back("All servers");
 		std::vector<std::string> guild_keep;
@@ -2292,7 +2303,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(120);
-		if (ImGui::SliderInt("Limit", &m_filter.m_limit, 10, 500))
+		if (C_Theme::SliderInt("Limit", &m_filter.m_limit, 10, 500))
 		{
 			PushCleanState(m_store, m_clean_guild_id, m_clean_channel_id, hours_values[m_clean_hours_index < 0 || m_clean_hours_index >= 6 ? 0 : m_clean_hours_index], m_filter.m_limit, Trimmed(m_clean_text), m_filter.m_only_text);
 			m_store_dirty = true;
@@ -2307,7 +2318,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		bool only = m_filter.m_only_text;
-		if (ImGui::Checkbox("Only with text", &only))
+		if (C_Theme::Check("Only with text", &only))
 		{
 			m_filter.m_only_text = only;
 			PushCleanState(m_store, m_clean_guild_id, m_clean_channel_id, hours_values[m_clean_hours_index < 0 || m_clean_hours_index >= 6 ? 0 : m_clean_hours_index], m_filter.m_limit, Trimmed(m_clean_text), only);
@@ -2375,7 +2386,7 @@ namespace AvirA
 		{
 			S_OwnMessage& item = items[i];
 			ImGui::PushID((int)i);
-			ImGui::Checkbox("##pick", &item.m_picked);
+			C_Theme::Check("##pick", &item.m_picked);
 			ImGui::SameLine();
 			ImGui::TextDisabled("[%s] #%s", TimeString(item.m_message.m_stamp).c_str(), item.m_message.m_channel_name.c_str());
 			ImGui::SameLine();
@@ -2389,10 +2400,11 @@ namespace AvirA
 
 	void C_App::DrawAutomatic()
 	{
+		C_Theme::PageTitle("Automatic", "LLM responder and auto reactions");
 		m_store.Auto()->SetSnapshot(FlatChannels());
 		ImGui::BeginChild("auto_add", ImVec2(0, 96), true);
-		ImGui::Text("Automatic");
-		ImGui::TextDisabled("Replies and reactions on his new messages until you switch off");
+		C_Theme::SectionHeader("Automatic");
+		C_Theme::Help("Replies and reactions on his new messages until you switch off");
 		ImGui::PushItemWidth(220);
 		ImGui::InputTextWithHint("##autoid", "User id, like 123456789", m_auto_id_edit, sizeof(m_auto_id_edit));
 		ImGui::PopItemWidth();
@@ -2410,8 +2422,8 @@ namespace AvirA
 			}
 		}
 		ImGui::SameLine();
-		ImGui::PushItemWidth(140);
-		if (ImGui::SliderInt("Every, sec", &m_auto_interval, 2, 120))
+		ImGui::PushItemWidth(130);
+		if (C_Theme::SliderInt("Every, sec", &m_auto_interval, 2, 120))
 		{
 			m_store.Auto()->SetInterval(m_auto_interval);
 			m_store.Save();
@@ -2479,11 +2491,11 @@ namespace AvirA
 		if (!current)
 			return;
 		std::string self_id = current->m_id;
-		ImGui::BeginChild("auto_view", ImVec2(0, 460), true);
+		ImGui::BeginChild("auto_view", ImVec2(0, 720), true);
 		ImGui::Text("%s", current->m_name.empty() ? current->m_id.c_str() : (current->m_name + "  " + current->m_id).c_str());
 		ImGui::SameLine();
 		bool on = current->m_on;
-		if (ImGui::Checkbox(("Enabled##" + self_id).c_str(), &on))
+		if (C_Theme::Check(("Enabled##" + self_id).c_str(), &on))
 		{
 			m_store.Auto()->SetTargetOn(self_id, on);
 			m_store.Save();
@@ -2520,7 +2532,7 @@ namespace AvirA
 			m_store.Auto()->SetAccounts(push);
 		}
 		bool reply_on = current->m_reply_on;
-		if (ImGui::Checkbox(("Auto reply##" + self_id).c_str(), &reply_on))
+		if (C_Theme::Check(("Auto reply##" + self_id).c_str(), &reply_on))
 		{
 			m_store.Auto()->SetReplyOn(self_id, reply_on);
 			m_store.Save();
@@ -2544,7 +2556,7 @@ namespace AvirA
 				}
 				if (i)
 					ImGui::SameLine();
-				if (ImGui::Checkbox((reply_accounts[i].m_name + "##ra" + reply_accounts[i].m_id).c_str(), &on))
+				if (C_Theme::Check((reply_accounts[i].m_name + "##ra" + reply_accounts[i].m_id).c_str(), &on))
 				{
 					std::vector<std::string> next = picked_reply;
 					if (on)
@@ -2731,7 +2743,7 @@ namespace AvirA
 			ImGui::TextDisabled("No keywords yet, add them above or nothing will delete.");
 		ImGui::Separator();
 		bool react_on = current->m_react_on;
-		if (ImGui::Checkbox(("Auto react##" + self_id).c_str(), &react_on))
+		if (C_Theme::Check(("Auto react##" + self_id).c_str(), &react_on))
 		{
 			m_store.Auto()->SetReactOn(self_id, react_on);
 			m_store.Save();
@@ -2842,7 +2854,7 @@ namespace AvirA
 		{
 			bool watched = m_store.Auto()->IsWatched(all_channels[i].m_id);
 			std::string label = "#" + all_channels[i].m_name + "##w" + all_channels[i].m_id;
-			if (ImGui::Checkbox(label.c_str(), &watched))
+			if (C_Theme::Check(label.c_str(), &watched))
 			{
 				m_store.Auto()->SetWatch(all_channels[i].m_id, watched);
 				m_store.Save();
@@ -2880,14 +2892,15 @@ namespace AvirA
 
 	void C_App::DrawTyping()
 	{
+		C_Theme::PageTitle("Typing", "keep the typing dots alive");
 		m_store.Typing()->SetSnapshot(FlatChannels());
 		if (m_store.Typing()->PickedCount() > 0)
 			m_typing_hint.clear();
 		ImGui::BeginChild("type_box", ImVec2(0, 100), true);
-		ImGui::Text("Typing");
+		C_Theme::SectionHeader("Typing");
 		ImGui::TextDisabled("Holds typing dots forever, refresh every few sec");
-		ImGui::PushItemWidth(140);
-		if (ImGui::SliderInt("Every, sec", &m_typing_interval, 3, 15))
+		ImGui::PushItemWidth(130);
+		if (C_Theme::SliderInt("Every, sec", &m_typing_interval, 3, 15))
 		{
 			m_store.Typing()->SetInterval(m_typing_interval);
 			m_store_dirty = true;
@@ -2943,7 +2956,7 @@ namespace AvirA
 		{
 			bool picked = m_store.Typing()->IsPicked(all[i].m_id);
 			std::string label = "#" + all[i].m_name + "##t" + all[i].m_id;
-			if (ImGui::Checkbox(label.c_str(), &picked))
+			if (C_Theme::Check(label.c_str(), &picked))
 			{
 				m_store.Typing()->SetPick(all[i].m_id, picked);
 				m_store_dirty = true;
@@ -2986,6 +2999,7 @@ namespace AvirA
 
 	void C_App::DrawWebhooks()
 	{
+		C_Theme::PageTitle("WebHooks", "webhook spam, embeds and management");
 		C_Webhooks* hooks = m_store.Webhooks();
 		ImGui::BeginChild("wh_url", ImVec2(0, 96), true);
 		ImGui::PushItemWidth(-90);
@@ -3104,11 +3118,11 @@ namespace AvirA
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", mode_help[m_wh_mode < 0 || m_wh_mode > 5 ? 0 : m_wh_mode]);
 			ImGui::PushItemWidth(110);
-			ImGui::SliderInt("Count", &m_wh_count, 1, 500);
+			C_Theme::SliderInt("Count", &m_wh_count, 1, 500);
 			ImGui::PopItemWidth();
 			ImGui::SameLine();
 			ImGui::PushItemWidth(150);
-			ImGui::SliderInt("Cooldown ms", &m_wh_cool, 0, 5000);
+			C_Theme::SliderInt("Cooldown ms", &m_wh_cool, 0, 5000);
 			ImGui::PopItemWidth();
 			ImGui::InputTextMultiline("##whtext", m_wh_text, sizeof(m_wh_text), ImVec2(-1, 50));
 			if (m_wh_mode == 3)
@@ -3521,6 +3535,7 @@ namespace AvirA
 
 	void C_App::DrawChecker()
 	{
+		C_Theme::PageTitle("Checker", "token checker");
 		ImGui::BeginChild("check_box", ImVec2(0, 120), true);
 		ImGui::Text("Token checker");
 		ImGui::PushItemWidth(-130);
@@ -3632,6 +3647,19 @@ namespace AvirA
 
 	void C_App::DrawRaid()
 	{
+		C_Theme::PageTitle("Raid", "threads, ring, group DM hell, nicks");
+		ImGui::BeginGroup();
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.58f, 1));
+		ImGui::TextUnformatted("Run as");
+		ImGui::PopStyleColor();
+		if (g_font_small)
+			ImGui::PopFont();
+		ImGui::SameLine();
+		DrawAccountPicker("##raidrun", m_raid_account);
+		ImGui::EndGroup();
+		ImGui::Dummy(ImVec2(0, 2));
 		ImGui::BeginChild("raid_threads", ImVec2(0, 210), true);
 		ImGui::Text("Thread spam");
 		ImGui::PushItemWidth(200);
@@ -3643,7 +3671,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(90);
-		ImGui::SliderInt("Count", &m_raid_count, 1, 20);
+		C_Theme::SliderInt("Count", &m_raid_count, 1, 20);
 		ImGui::PopItemWidth();
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextWithHint("##raidtext", "Text inside each thread", m_raid_text, sizeof(m_raid_text));
@@ -3655,7 +3683,7 @@ namespace AvirA
 		ImGui::Combo("Archive", &archive_index, archives, 4);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		ImGui::Checkbox("Private", &m_raid_private);
+		C_Theme::Check("Private", &m_raid_private);
 		ImGui::SameLine();
 		if (m_raid_busy)
 		{
@@ -3682,7 +3710,7 @@ namespace AvirA
 					m_raid_busy = true;
 					m_raid_done = 0;
 					m_raid_error.clear();
-					C_DiscordClient* client = m_store.Client();
+					std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 					std::thread([this, client, channel, name, text, count, archive, type]() {
 						int made = 0;
 						for (int i = 0; i < count; i++)
@@ -3718,7 +3746,7 @@ namespace AvirA
 		ImGui::EndChild();
 
 		ImGui::BeginChild("raid_ring", ImVec2(0, 150), true);
-		ImGui::Text("Ring spam");
+		C_Theme::SectionHeader("Ring spam");
 		ImGui::PushItemWidth(220);
 		ImGui::InputTextWithHint("##ringch", "DM or group id", m_ring_channel, sizeof(m_ring_channel));
 		ImGui::PopItemWidth();
@@ -3728,11 +3756,11 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(80);
-		ImGui::SliderInt("Times", &m_ring_count, 1, 30);
+		C_Theme::SliderInt("Times", &m_ring_count, 1, 30);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(110);
-		ImGui::SliderInt("Delay ms", &m_ring_delay, 1000, 20000);
+		C_Theme::SliderInt("Delay ms", &m_ring_delay, 1000, 20000);
 		ImGui::PopItemWidth();
 		if (m_ring_busy)
 		{
@@ -3747,7 +3775,7 @@ namespace AvirA
 		}
 			else
 			{
-				if (ImGui::Button("Start ring spam", ImVec2(160, 0)))
+				if (C_Theme::PrimaryButton("Start ring spam", ImVec2(160, 0)))
 				{
 					std::string channel = Trimmed(m_ring_channel);
 					std::vector<std::string> users = SplitIds(m_ring_users);
@@ -3760,7 +3788,7 @@ namespace AvirA
 						m_ring_busy = true;
 						m_ring_done = 0;
 						m_ring_error.clear();
-						C_DiscordClient* client = m_store.Client();
+						std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 						C_Tracker* tracker = m_store.Tracker();
 						std::thread([this, client, tracker, channel, users, count, delay]() {
 							int ok = 0;
@@ -3813,13 +3841,13 @@ namespace AvirA
 		ImGui::EndChild();
 
 		ImGui::BeginChild("raid_gdm", ImVec2(0, 250), true);
-		ImGui::Text("Group DM hell");
+		C_Theme::SectionHeader("Group DM hell");
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextWithHint("##gdmusers", "User ids comma separated", m_gdm_users, sizeof(m_gdm_users));
 		ImGui::InputTextWithHint("##gdmtext", "Text to send into each group", m_gdm_text, sizeof(m_gdm_text));
 		ImGui::PopItemWidth();
 		ImGui::PushItemWidth(90);
-		ImGui::SliderInt("Groups", &m_gdm_count, 1, 20);
+		C_Theme::SliderInt("Groups", &m_gdm_count, 1, 20);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 			if (m_gdm_busy)
@@ -3835,7 +3863,7 @@ namespace AvirA
 			}
 		else
 		{
-			if (ImGui::Button("Create group spam", ImVec2(160, 0)))
+			if (C_Theme::PrimaryButton("Create group spam", ImVec2(160, 0)))
 			{
 				std::vector<std::string> users = SplitIds(m_gdm_users);
 				std::string me = m_store.MeId();
@@ -3856,7 +3884,7 @@ namespace AvirA
 					m_gdm_done = 0;
 					m_gdm_total = count;
 					m_gdm_error.clear();
-					C_DiscordClient* client = m_store.Client();
+					std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 					std::thread([this, client, users, text, count]() {
 						std::vector<std::string> made;
 						int dup = 0;
@@ -3929,7 +3957,7 @@ namespace AvirA
 			if (!name.empty())
 			{
 				m_gdm_error.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 				std::vector<std::string> made = m_gdm_made;
 				std::thread([this, client, made, name]() {
 					int ok = 0;
@@ -3963,7 +3991,7 @@ namespace AvirA
 			else
 			{
 				m_gdm_error.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 				std::vector<std::string> made = m_gdm_made;
 				std::thread([this, client, made, uri]() {
 					int ok = 0;
@@ -4073,7 +4101,7 @@ namespace AvirA
 		}
 		ImGui::TextDisabled("Under ~30 min risks captcha, tool cools 60m on captcha.");
 		ImGui::PushItemWidth(120);
-		if (ImGui::SliderInt("Seconds", &m_nick_seconds, 10, 3600))
+		if (C_Theme::SliderInt("Seconds", &m_nick_seconds, 10, 3600))
 		{
 			m_nicks.SetSeconds(m_nick_seconds);
 			m_store.SetNickSeconds(m_nick_seconds);
@@ -4142,11 +4170,24 @@ namespace AvirA
 
 	void C_App::DrawSnipe()
 	{
+		C_Theme::PageTitle("Snipe", "live gateway feed: deleted, edits, ghost pings, watchdog");
+		ImGui::BeginGroup();
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.58f, 1));
+		ImGui::TextUnformatted("Resend as");
+		ImGui::PopStyleColor();
+		if (g_font_small)
+			ImGui::PopFont();
+		ImGui::SameLine();
+		DrawAccountPicker("##sniperun", m_snipe_account);
+		ImGui::EndGroup();
+		ImGui::Dummy(ImVec2(0, 2));
 		ImGui::BeginChild("snipe_top", ImVec2(0, 118), true);
-		ImGui::Text("Snipe / live feed");
-		ImGui::TextDisabled("Gateway live feed: deleted, edited, ghost pings, mentions, watchdog. Needs gateway (start Tracker once).");
+		C_Theme::SectionHeader("Snipe / live feed");
+		C_Theme::Help("Gateway live feed: deleted, edited, ghost pings, mentions, watchdog. Needs gateway (start Tracker once).");
 		bool on = m_snipe_on;
-		if (ImGui::Checkbox("Enabled##snipeon", &on))
+		if (C_Theme::Check("Enabled##snipeon", &on))
 		{
 			m_snipe_on = on;
 			m_store.Snipe()->SetOn(on);
@@ -4168,7 +4209,7 @@ namespace AvirA
 			m_store_dirty = true;
 		}
 		bool del = m_snipe_deleted;
-		if (ImGui::Checkbox("Deleted##snpd", &del))
+		if (C_Theme::Check("Deleted##snpd", &del))
 		{
 			m_snipe_deleted = del;
 			m_store.Snipe()->SetLogDeleted(del);
@@ -4179,7 +4220,7 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool ed = m_snipe_edited;
-		if (ImGui::Checkbox("Edited##snpe", &ed))
+		if (C_Theme::Check("Edited##snpe", &ed))
 		{
 			m_snipe_edited = ed;
 			m_store.Snipe()->SetLogEdited(ed);
@@ -4190,7 +4231,7 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool gh = m_snipe_ghost;
-		if (ImGui::Checkbox("Ghost pings##snpg", &gh))
+		if (C_Theme::Check("Ghost pings##snpg", &gh))
 		{
 			m_snipe_ghost = gh;
 			m_store.Snipe()->SetLogGhost(gh);
@@ -4201,7 +4242,7 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool mn = m_snipe_mentions;
-		if (ImGui::Checkbox("Mentions of me##snpm", &mn))
+		if (C_Theme::Check("Mentions of me##snpm", &mn))
 		{
 			m_snipe_mentions = mn;
 			m_store.Snipe()->SetLogMentions(mn);
@@ -4211,7 +4252,7 @@ namespace AvirA
 			m_store_dirty = true;
 		}
 		bool wd = m_snipe_watchdog;
-		if (ImGui::Checkbox("Watchdog (roles/nick/timeout/ban/kick)##snpw", &wd))
+		if (C_Theme::Check("Watchdog (roles/nick/timeout/ban/kick)##snpw", &wd))
 		{
 			m_snipe_watchdog = wd;
 			m_store.Snipe()->SetLogWatchdog(wd);
@@ -4222,7 +4263,7 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool jn = m_snipe_joins;
-		if (ImGui::Checkbox("Log joins##snpj", &jn))
+		if (C_Theme::Check("Log joins##snpj", &jn))
 		{
 			m_snipe_joins = jn;
 			m_store.Snipe()->SetLogJoins(jn);
@@ -4244,7 +4285,7 @@ namespace AvirA
 		if (ImGui::SmallButton("Clear##snipeclear"))
 			m_store.Snipe()->ClearEvents();
 		ImGui::SameLine();
-		ImGui::TextDisabled("watch list = tracker users + me");
+		C_Theme::Help("watch list = tracker users + me");
 		ImGui::EndChild();
 
 		ImGui::BeginChild("snipe_events", ImVec2(0, 0), true);
@@ -4292,7 +4333,7 @@ namespace AvirA
 					S_SnipeMsg cached;
 					m_snipe_busy = true;
 					std::string chan = ev.m_channel;
-					C_DiscordClient* client = m_store.Client();
+					std::shared_ptr<C_DiscordClient> client = ActionClient(m_raid_account);
 					std::thread([this, client, chan, ev]() {
 						client->SendText(chan, ev.m_text, m_dump_status);
 						m_snipe_busy = false;
@@ -4308,10 +4349,23 @@ namespace AvirA
 
 	void C_App::DrawVoice()
 	{
+		C_Theme::PageTitle("Voice", "presence, soundboard, TTS");
+		ImGui::BeginGroup();
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.58f, 1));
+		ImGui::TextUnformatted("Run as");
+		ImGui::PopStyleColor();
+		if (g_font_small)
+			ImGui::PopFont();
+		ImGui::SameLine();
+		DrawAccountPicker("##voicerun", m_voice_account);
+		ImGui::EndGroup();
+		ImGui::Dummy(ImVec2(0, 2));
 		C_Gateway* gw = m_store.Tracker()->Gateway();
 		ImGui::BeginChild("voice_state", ImVec2(0, 190), true);
-		ImGui::Text("Voice");
-		ImGui::TextDisabled("Voice manager joins the channel via gateway and keeps it alive. Start Tracker once for gateway.");
+		C_Theme::SectionHeader("Voice");
+		C_Theme::Help("Voice manager joins the channel via gateway and keeps it alive. Start Tracker once for gateway.");
 		ImGui::PushItemWidth(220);
 		ImGui::InputTextWithHint("##vpc", "Voice channel id", m_voip_channel, sizeof(m_voip_channel));
 		ImGui::PopItemWidth();
@@ -4379,7 +4433,7 @@ namespace AvirA
 		gw->SelfVoice(vg, vc);
 		ImGui::TextDisabled("state: %s", vc.empty() ? "not in voice" : ("in " + vc).c_str());
 		bool deaf = m_voip_deaf;
-		if (ImGui::Checkbox("Fake deafen##vpd", &deaf))
+		if (C_Theme::Check("Fake deafen##vpd", &deaf))
 		{
 			m_voip_deaf = deaf;
 			if (m_voip_on && vc.empty() == false)
@@ -4387,7 +4441,7 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool mute = m_voip_mute;
-		if (ImGui::Checkbox("Fake mute##vpm", &mute))
+		if (C_Theme::Check("Fake mute##vpm", &mute))
 		{
 			m_voip_mute = mute;
 			if (m_voip_on && vc.empty() == false)
@@ -4395,17 +4449,17 @@ namespace AvirA
 		}
 		ImGui::SameLine();
 		bool video = m_voip_video;
-		if (ImGui::Checkbox("Fake video##vpv", &video))
+		if (C_Theme::Check("Fake video##vpv", &video))
 		{
 			m_voip_video = video;
 			if (m_voip_on && vc.empty() == false)
 				gw->SendVoice("", vc.empty() ? m_voip_channel : vc, m_voip_mute, m_voip_deaf, video, false);
 		}
-		ImGui::TextDisabled("sitter mode: manager re-joins the channel if it drops");
+		C_Theme::Help("sitter mode: manager re-joins the channel if it drops");
 		ImGui::EndChild();
 
 		ImGui::BeginChild("voice_sb", ImVec2(0, 240), true);
-		ImGui::Text("Soundboard spam");
+		C_Theme::SectionHeader("Soundboard spam");
 		auto& entries = m_store.Spammer()->Entries();
 		std::vector<const char*> guild_names;
 		guild_names.push_back("Pick server");
@@ -4432,7 +4486,7 @@ namespace AvirA
 			{
 				m_sb_load_busy = true;
 				std::string gid = entries[m_voip_guild_index - 1].m_guild.m_id;
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_voice_account);
 				std::thread([this, client, gid]() {
 					std::vector<S_Sound> out;
 					client->FetchSounds(gid, out);
@@ -4444,8 +4498,8 @@ namespace AvirA
 		ImGui::PushItemWidth(220);
 		ImGui::InputTextWithHint("##sbc", "Voice channel id", m_sb_channel, sizeof(m_sb_channel));
 		ImGui::PopItemWidth();
-		ImGui::SliderInt("Times##sbt", &m_sb_times, 1, 100);
-		ImGui::SliderInt("Delay ms##sbd", &m_sb_delay, 500, 10000);
+		C_Theme::SliderInt("Times##sbt", &m_sb_times, 1, 100);
+		C_Theme::SliderInt("Delay ms##sbd", &m_sb_delay, 500, 10000);
 		ImGui::BeginChild("sb_sounds", ImVec2(0, 80), true);
 		for (size_t i = 0; i < m_sb_sounds.size(); i++)
 		{
@@ -4467,7 +4521,7 @@ namespace AvirA
 			if (ImGui::SmallButton("Stop##sb"))
 				m_sb_total = m_sb_done.load();
 		}
-		else if (ImGui::Button("Start sound spam", ImVec2(160, 0)))
+		else if (C_Theme::PrimaryButton("Start sound spam", ImVec2(160, 0)))
 		{
 			std::string chan = Trimmed(m_sb_channel);
 			std::string source_guild;
@@ -4488,7 +4542,7 @@ namespace AvirA
 				m_sb_done = 0;
 				m_sb_total = times;
 				m_sb_error.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_voice_account);
 				std::thread([this, client, chan, sound_id, source_guild, times, delay]() {
 					int ok = 0;
 					for (int i = 0; i < times && m_sb_done.load() < m_sb_total.load(); i++)
@@ -4513,7 +4567,7 @@ namespace AvirA
 		ImGui::EndChild();
 
 		ImGui::BeginChild("voice_tts", ImVec2(0, 240), true);
-		ImGui::Text("TTS");
+		C_Theme::SectionHeader("TTS");
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextMultiline("##ttstext", m_tts_text, sizeof(m_tts_text), ImVec2(-1, 44));
 		ImGui::PopItemWidth();
@@ -4526,7 +4580,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(110);
-		ImGui::SliderInt("Rate##ttsr", &m_tts_rate, -10, 10);
+		C_Theme::SliderInt("Rate##ttsr", &m_tts_rate, -10, 10);
 		ImGui::PopItemWidth();
 		ImGui::PushItemWidth(180);
 		ImGui::InputTextWithHint("##ttsguild", "Own guild id for soundboard", m_tts_guild, sizeof(m_tts_guild));
@@ -4539,8 +4593,8 @@ namespace AvirA
 		ImGui::InputTextWithHint("##ttschan", "Voice channel to play in", m_tts_channel, sizeof(m_tts_channel));
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		ImGui::Checkbox("Play after upload##ttsp", &m_tts_play);
-		ImGui::TextDisabled("max 5.2 sec, 512 KiB, wav accepted by upload, ogg is native");
+		C_Theme::Check("Play after upload##ttsp", &m_tts_play);
+		C_Theme::Help("max 5.2 sec, 512 KiB, wav accepted by upload, ogg is native");
 		if (m_tts_busy)
 		{
 			ImGui::BeginDisabled();
@@ -4549,7 +4603,7 @@ namespace AvirA
 			ImGui::SameLine();
 			C_Theme::Spinner("##ttsspin", 16, 2.5f);
 		}
-		else if (ImGui::Button("TTS -> soundboard", ImVec2(160, 0)))
+		else if (C_Theme::PrimaryButton("TTS -> soundboard", ImVec2(160, 0)))
 		{
 			std::string text = Trimmed(m_tts_text);
 			std::string guild = Trimmed(m_tts_guild);
@@ -4566,7 +4620,7 @@ namespace AvirA
 			{
 				m_tts_busy = true;
 				m_tts_error.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_voice_account);
 				std::thread([this, client, text, guild, name, chan, voice, rate, play]() {
 					char temp[MAX_PATH] = {};
 					GetTempPathA(MAX_PATH, temp);
@@ -4616,7 +4670,7 @@ namespace AvirA
 			}
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Voice message -> channel", ImVec2(190, 0)))
+		if (C_Theme::PrimaryButton("Voice message -> channel", ImVec2(190, 0)))
 		{
 			std::string text = Trimmed(m_tts_text);
 			std::string chan = Trimmed(m_tts_channel);
@@ -4628,7 +4682,7 @@ namespace AvirA
 			{
 				m_tts_busy = true;
 				m_tts_error.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_voice_account);
 				std::thread([this, client, text, chan, voice, rate]() {
 					char temp[MAX_PATH] = {};
 					GetTempPathA(MAX_PATH, temp);
@@ -4655,8 +4709,8 @@ namespace AvirA
 		ImGui::EndChild();
 
 		ImGui::BeginChild("voice_roulette", ImVec2(0, 130), true);
-		ImGui::Text("Voice roulette");
-		ImGui::TextDisabled("Rings the channel until someone joins (any user voice state in the same channel).");
+		C_Theme::SectionHeader("Voice roulette");
+		C_Theme::Help("Rings the channel until someone joins (any user voice state in the same channel).");
 		ImGui::PushItemWidth(220);
 		ImGui::InputTextWithHint("##vrc", "Channel id", m_vr_channel, sizeof(m_vr_channel));
 		ImGui::PopItemWidth();
@@ -4675,7 +4729,7 @@ namespace AvirA
 				m_vr_stop = true;
 			ImGui::TextDisabled("%s", m_vr_status.c_str());
 		}
-		else if (ImGui::Button("Ring until answered", ImVec2(140, 0)))
+		else if (C_Theme::PrimaryButton("Ring until answered", ImVec2(140, 0)))
 		{
 			std::string chan = Trimmed(m_vr_channel);
 			std::vector<std::string> users = SplitIds(m_vr_users);
@@ -4686,7 +4740,7 @@ namespace AvirA
 				m_vr_busy = true;
 				m_vr_stop = false;
 				m_vr_status = "starting...";
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_voice_account);
 				C_Tracker* tracker = m_store.Tracker();
 				std::thread([this, client, tracker, chan, users]() {
 					C_Gateway* gw = tracker->Gateway();
@@ -4741,9 +4795,22 @@ namespace AvirA
 
 	void C_App::DrawServer()
 	{
+		C_Theme::PageTitle("Server", "server dump and guild clone");
+		ImGui::BeginGroup();
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.58f, 1));
+		ImGui::TextUnformatted("Run as");
+		ImGui::PopStyleColor();
+		if (g_font_small)
+			ImGui::PopFont();
+		ImGui::SameLine();
+		DrawAccountPicker("##serverrun", m_server_account);
+		ImGui::EndGroup();
+		ImGui::Dummy(ImVec2(0, 2));
 		ImGui::BeginChild("server_dump", ImVec2(0, 190), true);
-		ImGui::Text("Server dump");
-		ImGui::TextDisabled("Full dump to txt: roles, channels, emojis, stickers, soundboard, members, channel messages with attachments.");
+		C_Theme::SectionHeader("Server dump");
+		C_Theme::Help("Full dump to txt: roles, channels, emojis, stickers, soundboard, members, channel messages with attachments.");
 		auto& entries = m_store.Spammer()->Entries();
 		std::vector<const char*> guild_names;
 		guild_names.push_back("Pick server");
@@ -4759,7 +4826,7 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(160);
-		ImGui::SliderInt("Pages/channel", &m_dump_pages, 1, 50);
+		C_Theme::SliderInt("Pages/channel", &m_dump_pages, 1, 50);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::TextDisabled("(100 messages per page)");
@@ -4771,7 +4838,7 @@ namespace AvirA
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", m_dump_status.c_str());
 		}
-		else if (ImGui::Button("Dump server", ImVec2(160, 0)))
+		else if (C_Theme::PrimaryButton("Dump server", ImVec2(160, 0)))
 		{
 			if (m_dump_guild_index <= 0 || (size_t)(m_dump_guild_index - 1) >= entries.size())
 				m_dump_status = "Pick server first (load servers in Sender)";
@@ -4781,7 +4848,7 @@ namespace AvirA
 				int pages = m_dump_pages;
 				m_dump_busy = true;
 				m_dump_path.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_server_account);
 				std::thread([this, client, guild, pages]() {
 					char docs[MAX_PATH] = {};
 					std::string dir = ".";
@@ -4896,8 +4963,8 @@ namespace AvirA
 		ImGui::EndChild();
 
 		ImGui::BeginChild("server_clone", ImVec2(0, 170), true);
-		ImGui::Text("Guild clone");
-		ImGui::TextDisabled("Copy roles, category/channel layout and emojis from source server into target guild (your own server, needs perms).");
+		C_Theme::SectionHeader("Guild clone");
+		C_Theme::Help("Copy roles, category/channel layout and emojis from source server into target guild (your own server, needs perms).");
 		ImGui::PushItemWidth(200);
 		ImGui::Combo("##clonesrc", &m_clone_source_index, guild_names.data(), (int)guild_names.size());
 		ImGui::PopItemWidth();
@@ -4905,11 +4972,11 @@ namespace AvirA
 		ImGui::PushItemWidth(200);
 		ImGui::InputTextWithHint("##clonetarget", "Target guild id (own server)", m_clone_target, sizeof(m_clone_target));
 		ImGui::PopItemWidth();
-		ImGui::Checkbox("Roles##cloner", &m_clone_roles);
+		C_Theme::Check("Roles##cloner", &m_clone_roles);
 		ImGui::SameLine();
-		ImGui::Checkbox("Channels##clonec", &m_clone_channels);
+		C_Theme::Check("Channels##clonec", &m_clone_channels);
 		ImGui::SameLine();
-		ImGui::Checkbox("Emojis##clonee", &m_clone_emojis);
+		C_Theme::Check("Emojis##clonee", &m_clone_emojis);
 		if (m_clone_busy)
 		{
 			ImGui::BeginDisabled();
@@ -4918,7 +4985,7 @@ namespace AvirA
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", m_clone_status.c_str());
 		}
-		else if (ImGui::Button("Clone into target", ImVec2(160, 0)))
+		else if (C_Theme::PrimaryButton("Clone into target", ImVec2(160, 0)))
 		{
 			if (m_clone_source_index <= 0 || (size_t)(m_clone_source_index - 1) >= entries.size() || Trimmed(m_clone_target).empty())
 				m_clone_status = "Pick source server and enter target guild id";
@@ -4931,7 +4998,7 @@ namespace AvirA
 				bool do_emojis = m_clone_emojis;
 				m_clone_busy = true;
 				m_clone_status.clear();
-				C_DiscordClient* client = m_store.Client();
+				std::shared_ptr<C_DiscordClient> client = ActionClient(m_server_account);
 				std::thread([this, client, source, target, do_roles, do_channels, do_emojis]() {
 					int made_roles = 0;
 					int made_channels = 0;
@@ -5060,8 +5127,9 @@ namespace AvirA
 
 	void C_App::DrawSettings()
 	{
-		ImGui::BeginChild("settings", ImVec2(0, 330), true);
-		ImGui::Text("About");
+		C_Theme::PageTitle("Settings", "account, theme, rotator, backups");
+		ImGui::BeginChild("settings", ImVec2(0, 640), true);
+		C_Theme::SectionHeader("About");
 		ImGui::TextDisabled("AvirA Discord Tool. Tokens live in your cfg next to the app, nothing sent anywhere except discord.");
 		ImGui::TextDisabled("Tracker polls profiles, Sender posts, Cleaner deletes, Automatic replies, Typing holds dots, Hooks spam webhooks.");
 		if (ImGui::ColorEdit3("Accent", m_accent))
@@ -5126,7 +5194,7 @@ namespace AvirA
 		if (accounts.empty())
 			ImGui::TextDisabled("No saved accounts yet, login first.");
 		ImGui::Separator();
-		ImGui::Text("LLM usage");
+		C_Theme::SectionHeader("LLM usage");
 		{
 			C_Llm::S_Usage u = m_store.Responder()->Llm().Usage();
 			ImGui::TextDisabled("session: %llu requests, %llu ok, %llu failed, %llu chars out | today: %llu ok, %llu failed", (unsigned long long)u.m_req, (unsigned long long)u.m_ok, (unsigned long long)u.m_err, (unsigned long long)u.m_chars, (unsigned long long)u.m_day_ok, (unsigned long long)u.m_day_err);
@@ -5135,16 +5203,16 @@ namespace AvirA
 				m_store.Responder()->Llm().UsageReset();
 		}
 		ImGui::Separator();
-		ImGui::Text("Profile rotator");
-		ImGui::TextDisabled("Custom status and activity rotation via user endpoints and gateway. One entry per line.");
+		C_Theme::SectionHeader("Profile rotator");
+		C_Theme::Help("Custom status and activity rotation via user endpoints and gateway. One entry per line.");
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextMultiline("##rotstatus", m_rot_status, sizeof(m_rot_status), ImVec2(-1, 40));
 		ImGui::PopItemWidth();
 		ImGui::PushItemWidth(120);
-		ImGui::SliderInt("Status sec##rot", &m_rot_status_int, 5, 3600);
+		C_Theme::SliderInt("Status sec##rot", &m_rot_status_int, 5, 3600);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		if (ImGui::Checkbox("Rotate status##rot", &m_rot_status_on))
+		if (C_Theme::Check("Rotate status##rot", &m_rot_status_on))
 		{
 			if (m_rot_status_on)
 				StartStatusRotator();
@@ -5156,12 +5224,12 @@ namespace AvirA
 			m_store_dirty = true;
 		}
 		ImGui::SameLine();
-		ImGui::TextDisabled("one custom status per line");
+		C_Theme::Help("one custom status per line");
 		ImGui::PushItemWidth(-1);
 		ImGui::InputTextMultiline("##rotact", m_rot_act, sizeof(m_rot_act), ImVec2(-1, 36));
 		ImGui::PopItemWidth();
 		ImGui::PushItemWidth(120);
-		ImGui::SliderInt("Activity sec##rota", &m_rot_act_int, 5, 3600);
+		C_Theme::SliderInt("Activity sec##rota", &m_rot_act_int, 5, 3600);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		const char* rot_types[] = { "Playing", "Listening", "Watching", "Streaming" };
@@ -5169,7 +5237,7 @@ namespace AvirA
 		ImGui::Combo("##rotacttype", &m_rot_act_type, rot_types, 4);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		if (ImGui::Checkbox("Rotate activity##rota", &m_rot_act_on))
+		if (C_Theme::Check("Rotate activity##rota", &m_rot_act_on))
 		{
 			if (m_rot_act_on)
 				StartActivityRotator();
@@ -5206,8 +5274,8 @@ namespace AvirA
 		if (!m_rot_error.empty())
 			ImGui::TextDisabled("%s", m_rot_error.c_str());
 		ImGui::Separator();
-		ImGui::Text("Config backup");
-		ImGui::TextDisabled("Export the whole config to a file or import it back (import needs an app restart).");
+		C_Theme::SectionHeader("Config backup");
+		C_Theme::Help("Export the whole config to a file or import it back (import needs an app restart).");
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Export config##cfg") && !m_cfg_busy)
 		{
@@ -5267,6 +5335,143 @@ namespace AvirA
 		ImGui::EndChild();
 	}
 
+	void C_App::DrawHeaderBar()
+	{
+		ImDrawList* list = ImGui::GetWindowDrawList();
+		ImVec2 wp = ImGui::GetWindowPos();
+		float h = 46.0f;
+		list->AddRectFilled(wp, ImVec2(wp.x + m_win_size.x, wp.y + h), IM_COL32(13, 12, 19, 255), 10.0f, ImDrawFlags_RoundCornersTop);
+		if (g_font_title)
+			ImGui::PushFont(g_font_title);
+		list->AddText(ImVec2(wp.x + 16.0f, wp.y + (h - ImGui::GetFontSize()) * 0.5f), C_Theme::AccentU32(1.0f), "AvirA");
+		if (g_font_title)
+			ImGui::PopFont();
+		ImGui::SetCursorScreenPos(ImVec2(wp.x, wp.y));
+		ImGui::InvisibleButton("##hdrdrag", ImVec2(88.0f, h));
+		if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+		{
+			ImVec2 d = ImGui::GetIO().MouseDelta;
+			m_win_pos = ImVec2(m_win_pos.x + d.x, m_win_pos.y + d.y);
+			HWND hwnd = FindWindowA("AvirA Discord Tool", nullptr);
+			if (hwnd)
+				SetWindowPos(hwnd, nullptr, (int)m_win_pos.x, (int)m_win_pos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+		}
+		if (m_store.Logged())
+		{
+			static const char* names[] = { "Tracker", "Snipe", "Sender", "Cleaner", "Automatic", "Typing", "WebHooks", "Checker", "Raid", "Voice", "Server", "Settings" };
+			float x = 96.0f;
+			for (int i = 0; i < 12; i++)
+			{
+				ImVec2 ts = ImGui::CalcTextSize(names[i]);
+				float bw = ts.x + 22.0f;
+				ImGui::SetCursorScreenPos(ImVec2(wp.x + x, wp.y + 5.0f));
+				ImGui::PushID(i);
+				ImGui::InvisibleButton("##tab", ImVec2(bw, h - 10.0f));
+				bool hovered = ImGui::IsItemHovered();
+				if (hovered)
+					list->AddRectFilled(ImVec2(wp.x + x, wp.y + 5.0f), ImVec2(wp.x + x + bw, wp.y + h - 5.0f), IM_COL32(60, 220, 120, 120), 6.0f);
+				if (ImGui::IsItemClicked())
+					m_tab = i;
+				ImGui::PopID();
+				ImVec4 col = m_tab == i ? ImVec4(1, 1, 1, 1) : ImVec4(1, 1, 1, hovered ? 0.75f : 0.45f);
+				list->AddText(ImVec2(wp.x + x + 11.0f, wp.y + (h - ts.y) * 0.5f), ImGui::GetColorU32(col), names[i]);
+				if (m_tab == i)
+					list->AddRectFilled(ImVec2(wp.x + x + 10.0f, wp.y + h - 3.0f), ImVec2(wp.x + x + bw - 10.0f, wp.y + h - 1.0f), C_Theme::AccentU32(1.0f), 2.0f);
+				x += bw;
+			}
+		}
+		float bx = m_win_size.x - 64.0f;
+		ImGui::SetCursorScreenPos(ImVec2(wp.x + bx, wp.y + 9.0f));
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.45f));
+		if (ImGui::SmallButton("\xE2\x80\x93##winmin"))
+			ShowWindow(FindWindowA("AvirA Discord Tool", nullptr), 6);
+		ImGui::PopStyleColor();
+		ImGui::SameLine(0, 2);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.45f));
+		if (ImGui::SmallButton("\xC3\x97##winclose"))
+			ExitProcess(0);
+		ImGui::PopStyleColor();
+		list->AddRectFilled(ImVec2(wp.x, wp.y + h - 1.0f), ImVec2(wp.x + m_win_size.x, wp.y + h), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.09f)));
+	}
+
+	void C_App::DrawFooterBar()
+	{
+		ImDrawList* list = ImGui::GetWindowDrawList();
+		ImVec2 wp = ImGui::GetWindowPos();
+		float fh = 30.0f;
+		ImVec2 base = ImVec2(wp.x, wp.y + m_win_size.y - fh);
+		list->AddRectFilled(base, ImVec2(wp.x + m_win_size.x, wp.y + m_win_size.y), IM_COL32(21, 20, 31, 255), 10.0f, ImDrawFlags_RoundCornersBottom);
+		list->AddRectFilled(ImVec2(base.x, base.y), ImVec2(base.x + m_win_size.x, base.y + 1.0f), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.14f)));
+		float cy = base.y + fh * 0.5f;
+		list->AddCircleFilled(ImVec2(base.x + 22.0f, cy), 9.5f, C_Theme::AccentU32(0.22f), 20);
+		list->AddCircle(ImVec2(base.x + 22.0f, cy), 9.5f, C_Theme::AccentU32(0.5f), 20, 1.2f);
+		std::string initials = m_store.MeName().empty() ? "?" : m_store.MeName().substr(0, 1);
+		for (auto& ch : initials)
+			ch = (char)toupper((unsigned char)ch);
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImVec2 ts = ImGui::CalcTextSize(initials.c_str());
+		list->AddText(ImVec2(base.x + 22.0f - ts.x * 0.5f, cy - ts.y * 0.5f), ImGui::GetColorU32(ImVec4(1, 1, 1, 1)), initials.c_str());
+		if (g_font_small)
+			ImGui::PopFont();
+		ImGui::SetCursorScreenPos(ImVec2(base.x + 38.0f, cy - ImGui::GetFontSize() * 0.5f));
+		ImGui::TextUnformatted(m_store.MeName().c_str());
+		ImGui::SameLine(0, 6);
+		if (g_font_small)
+			ImGui::PushFont(g_font_small);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 0.40f));
+		ImGui::Text("/ %s", m_store.MeId().c_str());
+		ImGui::PopStyleColor();
+		if (g_font_small)
+			ImGui::PopFont();
+		{
+			C_Llm::S_Usage usage = m_store.Responder()->Llm().Usage();
+			std::string chip_llm = "llm " + FormatU64(usage.m_day_ok) + " today";
+			std::string gw = m_store.Tracker()->GatewayState();
+			std::string chip_gw = "gateway " + gw;
+			float x1 = m_win_size.x - 26.0f;
+			C_Theme::StatusChip(x1, base.y - wp.y + 3.0f, chip_llm.c_str(), 0.62f, 0.55f, 1.0f, false);
+			float w1 = ImGui::CalcTextSize(chip_llm.c_str()).x + 26.0f;
+			C_Theme::StatusChip(x1 - w1 - 6.0f, base.y - wp.y + 3.0f, chip_gw.c_str(), 0.55f, 0.75f, 1.0f, gw == "live");
+		}
+	}
+
+	void C_App::DrawResizeGrip()
+	{
+		ImDrawList* list = ImGui::GetWindowDrawList();
+		ImVec2 wp = ImGui::GetWindowPos();
+		ImGui::SetCursorScreenPos(ImVec2(wp.x + m_win_size.x - 15.0f, wp.y + m_win_size.y - 15.0f));
+		ImGui::InvisibleButton("##grip", ImVec2(15, 15));
+		bool hovered = ImGui::IsItemHovered();
+		bool held = ImGui::IsItemActive();
+		if (held)
+		{
+			ImVec2 d = ImGui::GetIO().MouseDelta;
+			m_win_size = ImVec2(m_win_size.x + d.x, m_win_size.y + d.y);
+			if (m_win_size.x < 900.0f)
+				m_win_size.x = 900.0f;
+			if (m_win_size.y < 620.0f)
+				m_win_size.y = 620.0f;
+			if (m_win_size.x > 1600.0f)
+				m_win_size.x = 1600.0f;
+			if (m_win_size.y > 1100.0f)
+				m_win_size.y = 1100.0f;
+			HWND hwnd = FindWindowA("AvirA Discord Tool", nullptr);
+			if (hwnd)
+				SetWindowPos(hwnd, nullptr, 0, 0, (int)m_win_size.x, (int)m_win_size.y, SWP_NOMOVE | SWP_NOZORDER);
+		}
+		if (hovered || held)
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3 - i; j++)
+			{
+				ImVec2 p(wp.x + m_win_size.x - 5.0f - 4.0f * i, wp.y + m_win_size.y - 5.0f - 4.0f * j);
+				list->AddRectFilled(ImVec2(p.x - 1, p.y - 1), p, ImGui::GetColorU32(ImVec4(1, 1, 1, (hovered || held) ? 0.5f : 0.25f)), 1.0f);
+			}
+		}
+	}
+
 	void C_App::Draw()
 	{
 		u64 active = NowMillis() - m_boot;
@@ -5279,42 +5484,70 @@ namespace AvirA
 		}
 		ImGui::PushStyleVar(ImGuiStyleVar_Alpha, fade);
 		ImGui::SetNextWindowPos(ImVec2(0, 0));
-		ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-		ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
-		DrawTopBar();
-		const char* tabs[] = { "Tracker", "Snipe", "Sender", "Cleaner", "Automatic", "Typing", "WebHooks", "Checker", "Raid", "Voice", "Server", "Settings" };
-		for (int i = 0; i < 12; i++)
+		ImGui::SetNextWindowSize(m_win_size);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+		ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+		ImGui::PopStyleVar();
+		DrawHeaderBar();
+		ImGui::SetCursorPos(ImVec2(10.0f, 54.0f));
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065f, 0.060f, 0.095f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.10f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 10));
+		ImGui::BeginChild("content", ImVec2(m_win_size.x - 20.0f, m_win_size.y - 92.0f), true);
+		for (int g = 0; g < 12; g++)
 		{
-			if (i)
-				ImGui::SameLine();
-			if (C_Theme::FadedButton(("##tab" + FormatI32(i)).c_str(), tabs[i], m_tab == i, 80))
-				m_tab = i;
+			std::string fname = "goto_" + FormatI32(g);
+			if (GetFileAttributesA(fname.c_str()) != INVALID_FILE_ATTRIBUTES)
+			{
+				m_tab = g;
+				DeleteFileA(fname.c_str());
+			}
 		}
-		ImGui::Separator();
-		if (m_tab == 0)
-			DrawTracker();
-		else if (m_tab == 1)
-			DrawSnipe();
-		else if (m_tab == 2)
-			DrawSender();
-		else if (m_tab == 3)
-			DrawCleaner();
-		else if (m_tab == 4)
-			DrawAutomatic();
-		else if (m_tab == 5)
-			DrawTyping();
-		else if (m_tab == 6)
-			DrawWebhooks();
-		else if (m_tab == 7)
-			DrawChecker();
-		else if (m_tab == 8)
-			DrawRaid();
-		else if (m_tab == 9)
-			DrawVoice();
-		else if (m_tab == 10)
-			DrawServer();
+		if (ImGui::IsKeyDown(ImGuiMod_Ctrl))
+		{
+			const ImGuiKey num_keys[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5, ImGuiKey_6, ImGuiKey_7, ImGuiKey_8, ImGuiKey_9, ImGuiKey_0 };
+			for (int i = 0; i < 10; i++)
+			{
+				if (ImGui::IsKeyPressed(num_keys[i]) && m_tab != i)
+					m_tab = i;
+			}
+		}
+		if (!m_store.Logged())
+		{
+			DrawLogin();
+		}
 		else
-			DrawSettings();
+		{
+			if (m_tab == 0)
+				DrawTracker();
+			else if (m_tab == 1)
+				DrawSnipe();
+			else if (m_tab == 2)
+				DrawSender();
+			else if (m_tab == 3)
+				DrawCleaner();
+			else if (m_tab == 4)
+				DrawAutomatic();
+			else if (m_tab == 5)
+				DrawTyping();
+			else if (m_tab == 6)
+				DrawWebhooks();
+			else if (m_tab == 7)
+				DrawChecker();
+			else if (m_tab == 8)
+				DrawRaid();
+			else if (m_tab == 9)
+				DrawVoice();
+			else if (m_tab == 10)
+				DrawServer();
+			else
+				DrawSettings();
+		}
+		ImGui::EndChild();
+		ImGui::PopStyleVar();
+		ImGui::PopStyleColor(2);
+		DrawFooterBar();
+		DrawResizeGrip();
 		ImGui::End();
 		ImGui::PopStyleVar();
 	}

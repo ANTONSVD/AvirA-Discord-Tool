@@ -1549,6 +1549,18 @@ namespace AvirA
 		return "";
 	}
 
+	C_DiscordClient C_Store::ClientFor(const std::string& id) const
+	{
+		C_DiscordClient out = m_client;
+		if (!id.empty() && id != m_me_id)
+		{
+			std::string token = TokenFor(id);
+			if (!token.empty())
+				out.SetToken(token);
+		}
+		return out;
+	}
+
 	std::unordered_map<std::string, std::vector<std::string>> C_Store::SavedPicks() const
 	{
 		return m_saved_picks;
