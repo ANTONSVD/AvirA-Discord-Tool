@@ -399,6 +399,7 @@ namespace AvirA
 		text += "rot_bio=" + Escaped(m_rot_cfg.m_bio) + "\n";
 		text += "rot_pron=" + Escaped(m_rot_cfg.m_pron) + "\n";
 		text += "dump_pages=" + FormatI32(m_dump_pages) + "\n";
+		text += "dump_msgs=" + FormatI32(m_dump_msgs) + "\n";
 		auto tracked = m_tracker.All();
 		for (size_t i = 0; i < tracked.size(); i++)
 		{
@@ -959,6 +960,8 @@ namespace AvirA
 				m_rot_cfg.m_pron = Unescaped(line.substr(9));
 			if (line.rfind("dump_pages=", 0) == 0)
 				m_dump_pages = std::atoi(line.substr(11).c_str());
+			if (line.rfind("dump_msgs=", 0) == 0)
+				m_dump_msgs = std::atoi(line.substr(10).c_str());
 			if (line.rfind("nicksec=", 0) == 0)
 			{
 				int seconds = std::atoi(line.substr(8).c_str());
@@ -1183,6 +1186,16 @@ namespace AvirA
 	void C_Store::SetDumpPages(int pages)
 	{
 		m_dump_pages = pages < 1 ? 1 : (pages > 50 ? 50 : pages);
+	}
+
+	int C_Store::DumpMsgs() const
+	{
+		return m_dump_msgs;
+	}
+
+	void C_Store::SetDumpMsgs(int msgs)
+	{
+		m_dump_msgs = msgs < 10 ? 10 : (msgs > 100 ? 100 : msgs);
 	}
 
 	C_Typing* C_Store::Typing()

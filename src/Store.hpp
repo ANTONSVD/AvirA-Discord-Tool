@@ -148,6 +148,8 @@ namespace AvirA
 
 		int DumpPages() const;
 		void SetDumpPages(int pages);
+		int DumpMsgs() const;
+		void SetDumpMsgs(int msgs);
 
 	private:
 		C_DiscordClient m_client;
@@ -197,5 +199,6 @@ namespace AvirA
 		S_SnipeCfg m_snipe_cfg;
 		S_RotCfg m_rot_cfg;
 		int m_dump_pages = 3;
+		int m_dump_msgs = 100;
 	};
 }

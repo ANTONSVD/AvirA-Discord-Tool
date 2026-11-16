@@ -139,6 +139,7 @@ namespace AvirA
 		std::string m_vr_status;
 		int m_dump_guild_index = 0;
 		int m_dump_pages = 3;
+		int m_dump_msgs = 100;
 		bool m_dump_busy = false;
 		std::string m_dump_status;
 		std::string m_dump_path;

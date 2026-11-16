@@ -4825,11 +4825,13 @@ namespace AvirA
 		ImGui::Combo("##dumpguild", &m_dump_guild_index, guild_names.data(), (int)guild_names.size());
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		ImGui::PushItemWidth(160);
+		ImGui::PushItemWidth(150);
 		C_Theme::SliderInt("Pages/channel", &m_dump_pages, 1, 50);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		ImGui::TextDisabled("(100 messages per page)");
+		ImGui::PushItemWidth(150);
+		C_Theme::SliderInt("Msgs/page", &m_dump_msgs, 10, 100);
+		ImGui::PopItemWidth();
 		if (m_dump_busy)
 		{
 			ImGui::BeginDisabled();
@@ -4846,10 +4848,11 @@ namespace AvirA
 			{
 				std::string guild = entries[m_dump_guild_index - 1].m_guild.m_id;
 				int pages = m_dump_pages;
+				int per_page = m_dump_msgs;
 				m_dump_busy = true;
 				m_dump_path.clear();
 				std::shared_ptr<C_DiscordClient> client = ActionClient(m_server_account);
-				std::thread([this, client, guild, pages]() {
+				std::thread([this, client, guild, pages, per_page]() {
 					char docs[MAX_PATH] = {};
 					std::string dir = ".";
 					if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs)))
@@ -4913,7 +4916,7 @@ namespace AvirA
 						for (int page = 0; page < pages; page++)
 						{
 							std::vector<C_Json> msgs;
-							if (!client->FetchMessages(channels[c].m_id, 100, before, msgs) || msgs.empty())
+							if (!client->FetchMessages(channels[c].m_id, per_page, before, msgs) || msgs.empty())
 								break;
 							for (int i = (int)msgs.size() - 1; i >= 0; i--)
 							{
@@ -4936,7 +4939,7 @@ namespace AvirA
 									out += "    [forward/reply to " + ref->GetText("message_id") + "]\n";
 							}
 							before = msgs[0].GetText("id");
-							if (msgs.size() < 100)
+							if (msgs.size() < (size_t)per_page)
 								break;
 							std::this_thread::sleep_for(std::chrono::milliseconds(300));
 						}
