@@ -1,4 +1,5 @@
 #include "Discord.hpp"
+#include "Sapi.hpp"
 #include <Windows.h>
 
 namespace AvirA
@@ -614,6 +615,217 @@ namespace AvirA
 			return false;
 		}
 		return false;
+	}
+
+	bool C_DiscordClient::SendVoiceMessage(const std::string& channel, const std::string& path, std::string& error, std::string* out_id)
+	{
+		Sapi::WavInfo wav;
+		if (!Sapi::ReadWav(path, wav, error))
+			return false;
+		C_Json att = C_Json::MakeDict();
+		att.Set("id", 0);
+		att.Set("filename", "voice-message.wav");
+		att.Set("duration_secs", Sapi::Duration(wav));
+		att.Set("waveform", Sapi::WaveformB64(wav));
+		C_Json atts = C_Json::MakeList();
+		atts.Push(att);
+		C_Json body = C_Json::MakeDict();
+		body.Set("flags", 8192);
+		body.Set("attachments", atts);
+		S_UploadFile file;
+		file.m_path = path;
+		S_HttpResult result = m_http.PostMultipart("/channels/" + channel + "/messages", body.Dump(), { file });
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		if (out_id)
+			*out_id = C_Json::Parse(result.m_body).GetText("id");
+		return true;
+	}
+
+	bool C_DiscordClient::FetchRoles(const std::string& guild, std::vector<S_Role>& out)
+	{
+		out.clear();
+		S_HttpResult result = m_http.Get("/guilds/" + guild + "/roles");
+		if (!result.m_ok)
+			return false;
+		C_Json root = C_Json::Parse(result.m_body);
+		if (root.m_type != E_JsonType::List)
+			return false;
+		for (size_t i = 0; i < root.m_list.size(); i++)
+		{
+			const C_Json& item = root.m_list[i];
+			S_Role role;
+			role.m_id = item.GetText("id");
+			role.m_name = item.GetText("name");
+			role.m_color = (int)item.GetInt("color", 0);
+			role.m_managed = item.GetBool("managed", false);
+			if (!role.m_id.empty())
+				out.push_back(role);
+		}
+		return true;
+	}
+
+	bool C_DiscordClient::FetchStickers(const std::string& guild, std::vector<S_Sticker>& out)
+	{
+		out.clear();
+		S_HttpResult result = m_http.Get("/guilds/" + guild + "/stickers");
+		if (!result.m_ok)
+			return false;
+		C_Json root = C_Json::Parse(result.m_body);
+		if (root.m_type != E_JsonType::List)
+			return false;
+		for (size_t i = 0; i < root.m_list.size(); i++)
+		{
+			S_Sticker item;
+			item.m_id = root.m_list[i].GetText("id");
+			item.m_name = root.m_list[i].GetText("name");
+			if (!item.m_id.empty())
+				out.push_back(item);
+		}
+		return true;
+	}
+
+	bool C_DiscordClient::FetchMembersPage(const std::string& guild, const std::string& after, std::vector<S_GuildMember>& out)
+	{
+		out.clear();
+		std::string path = "/guilds/" + guild + "/members?limit=100";
+		if (!after.empty())
+			path += "&after=" + after;
+		S_HttpResult result = m_http.Get(path);
+		if (!result.m_ok)
+			return false;
+		C_Json root = C_Json::Parse(result.m_body);
+		if (root.m_type != E_JsonType::List)
+			return false;
+		for (size_t i = 0; i < root.m_list.size(); i++)
+		{
+			const C_Json& item = root.m_list[i];
+			const C_Json* user = item.Find("user");
+			S_GuildMember member;
+			if (user)
+			{
+				member.m_id = user->GetText("id");
+				member.m_bot = user->GetBool("bot", false);
+			}
+			member.m_nick = item.GetText("nick");
+			const C_Json* roles = item.Find("roles");
+			if (roles && roles->m_type == E_JsonType::List)
+			{
+				for (size_t k = 0; k < roles->Size(); k++)
+					member.m_roles.push_back(roles->At(k).AsText());
+			}
+			if (!member.m_id.empty())
+				out.push_back(member);
+		}
+		return true;
+	}
+
+	bool C_DiscordClient::CreateRole(const std::string& guild, const std::string& name, int color, std::string& out_id, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		body.Set("name", name);
+		body.Set("color", color);
+		S_HttpResult result = m_http.PostJson("/guilds/" + guild + "/roles", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		out_id = C_Json::Parse(result.m_body).GetText("id");
+		return true;
+	}
+
+	bool C_DiscordClient::CreateGuildChannel(const std::string& guild, const std::string& name, int type, const std::string& parent, std::string& out_id, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		body.Set("name", name);
+		body.Set("type", type);
+		if (!parent.empty())
+			body.Set("parent_id", parent);
+		S_HttpResult result = m_http.PostJson("/guilds/" + guild + "/channels", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		out_id = C_Json::Parse(result.m_body).GetText("id");
+		return true;
+	}
+
+	bool C_DiscordClient::CreateEmoji(const std::string& guild, const std::string& name, const std::string& image_uri, std::string& out_id, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		body.Set("name", name);
+		body.Set("image", image_uri);
+		S_HttpResult result = m_http.PostJson("/guilds/" + guild + "/emojis", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		out_id = C_Json::Parse(result.m_body).GetText("id");
+		return true;
+	}
+
+	bool C_DiscordClient::PatchSettings(const std::string& json, std::string& error)
+	{
+		S_HttpResult result = m_http.PatchJson("/users/@me/settings", json);
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		return true;
+	}
+
+	bool C_DiscordClient::PatchProfile(const std::string& bio, const std::string& pronouns, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		if (!bio.empty())
+			body.Set("bio", bio);
+		if (!pronouns.empty())
+			body.Set("pronouns", pronouns);
+		S_HttpResult result = m_http.PatchJson("/users/@me", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		return true;
+	}
+
+	bool C_DiscordClient::UploadSoundboard(const std::string& guild, const std::string& name, const std::string& sound_uri, std::string& out_id, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		body.Set("name", name);
+		body.Set("sound", sound_uri);
+		body.Set("volume", 1.0);
+		S_HttpResult result = m_http.PostJson("/guilds/" + guild + "/soundboard-sounds", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		out_id = C_Json::Parse(result.m_body).GetText("id");
+		return true;
+	}
+
+	bool C_DiscordClient::PlaySoundboard(const std::string& channel, const std::string& sound_id, const std::string& source_guild, std::string& error)
+	{
+		C_Json body = C_Json::MakeDict();
+		body.Set("sound_id", sound_id);
+		if (!source_guild.empty())
+			body.Set("source_guild_id", source_guild);
+		S_HttpResult result = m_http.PostJson("/channels/" + channel + "/send-soundboard-sound", body.Dump());
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		return true;
 	}
 
 	std::string C_DiscordClient::UrlEncode(const std::string& text)

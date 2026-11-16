@@ -200,6 +200,11 @@ namespace AvirA
 		return m_gateway.State();
 	}
 
+	C_Gateway* C_Tracker::Gateway()
+	{
+		return &m_gateway;
+	}
+
 	void C_Tracker::ApplyPresence(S_Tracked& item, const std::string& status, const std::vector<S_Activity>& games)
 	{
 		S_Profile next = item.m_last;

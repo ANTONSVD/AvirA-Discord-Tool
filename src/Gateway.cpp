@@ -70,6 +70,11 @@ namespace AvirA
 		m_chunk = callback;
 	}
 
+	void C_Gateway::SetEvent(const EventFn& callback)
+	{
+		m_event = callback;
+	}
+
 	void C_Gateway::RequestMembers(const std::string& guild, const std::string& user)
 	{
 		if (guild.empty() || user.empty())
@@ -98,7 +103,7 @@ namespace AvirA
 		return WsSend(ws, m_send, text);
 	}
 
-	bool C_Gateway::SendVoice(const std::string& guild, const std::string& channel, bool mute, bool deaf, bool corrupt)
+	bool C_Gateway::SendVoice(const std::string& guild, const std::string& channel, bool mute, bool deaf, bool video, bool corrupt)
 	{
 		std::string frame = "{\"op\":4,\"d\":{\"guild_id\":";
 		if (guild.empty())
@@ -114,6 +119,8 @@ namespace AvirA
 		frame += mute ? "true" : "false";
 		frame += ",\"self_deaf\":";
 		frame += deaf ? "true" : "false";
+		frame += ",\"self_video\":";
+		frame += video ? "true" : "false";
 		frame += "}}";
 		if (corrupt)
 		{
@@ -159,6 +166,56 @@ namespace AvirA
 	bool C_Gateway::Running() const
 	{
 		return m_running;
+	}
+
+	bool C_Gateway::SendPresence(int type, const std::string& name)
+	{
+		C_Json acts = C_Json::MakeList();
+		if (!Trimmed(name).empty())
+		{
+			C_Json act = C_Json::MakeDict();
+			act.Set("name", name);
+			act.Set("type", type);
+			acts.Push(act);
+		}
+		C_Json body = C_Json::MakeDict();
+		body.Set("op", 3);
+		C_Json d = C_Json::MakeDict();
+		d.Set("since", 0);
+		d.Set("activities", acts);
+		d.Set("status", "online");
+		d.Set("afk", false);
+		body.Set("d", d);
+		return SendRaw(body.Dump());
+	}
+
+	bool C_Gateway::OtherVoice(std::string& user, std::string& channel) const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		user = m_other_user;
+		channel = m_other_channel;
+		return !channel.empty();
+	}
+
+	std::string C_Gateway::SelfId() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return m_self;
+	}
+
+	void C_Gateway::Dispatch(const std::string& kind, const C_Json& data)
+	{
+		if (!m_event)
+			return;
+		static const char* kinds[] = { "MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE", "GUILD_MEMBER_UPDATE", "GUILD_BAN_ADD", "GUILD_DELETE", "RELATIONSHIP_ADD", "RELATIONSHIP_DELETE", "GUILD_MEMBER_ADD" };
+		for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+		{
+			if (kind == kinds[i])
+			{
+				m_event(kind, data);
+				return;
+			}
+		}
 	}
 
 	bool C_Gateway::SelfVoice(std::string& guild, std::string& channel)
@@ -320,6 +377,7 @@ namespace AvirA
 				const C_Json* data = root.Find("d");
 				if (kind.empty() || !data)
 					continue;
+				Dispatch(kind, *data);
 				if (kind == "READY")
 				{
 					SetState("live");
@@ -334,11 +392,17 @@ namespace AvirA
 				else if (kind == "VOICE_STATE_UPDATE")
 				{
 					std::string user = data->GetText("user_id");
+					std::string chan = data->GetText("channel_id");
 					std::lock_guard<std::mutex> guard(m_lock);
 					if (!user.empty() && user == m_self)
 					{
 						m_self_guild = data->GetText("guild_id");
-						m_self_channel = data->GetText("channel_id");
+						m_self_channel = chan;
+					}
+					else if (!user.empty() && !chan.empty())
+					{
+						m_other_user = user;
+						m_other_channel = chan;
 					}
 				}
 				else if (kind == "GUILD_MEMBERS_CHUNK")

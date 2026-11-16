@@ -72,8 +72,14 @@ namespace AvirA
 		m_spammer.Attach(&m_client);
 		m_cleaner.Attach(&m_client);
 		m_auto.Attach(&m_client);
+		m_responder.Attach(&m_client);
+		m_snipe.SetClient(&m_client);
 		m_typing.Attach(&m_client);
+		m_tracker.Gateway()->SetEvent([this](const std::string& kind, const C_Json& data) {
+			m_snipe.OnEvent(kind, data);
+		});
 		Load();
+		SetSnipeCfg(m_snipe_cfg);
 		if (!m_token.empty())
 			m_client.SetToken(m_token);
 		return true;
@@ -83,6 +89,7 @@ namespace AvirA
 	{
 		m_tracker.Stop();
 		m_auto.Stop();
+		m_responder.Stop();
 		m_typing.Stop();
 		Save();
 	}
@@ -274,6 +281,124 @@ namespace AvirA
 			}
 			text += "emojis_" + item->m_id + "=" + emojis + "\n";
 		}
+		text += "[responder]\n";
+		text += "rsp_interval=" + FormatI32(m_responder.Interval()) + "\n";
+		text += "rsp_base=" + m_responder.Llm().Base() + "\n";
+		text += "rsp_format=" + FormatI32(m_responder.Llm().Format()) + "\n";
+		text += "rsp_key=" + m_responder.Llm().Key() + "\n";
+		{
+			auto models = m_responder.Llm().Models();
+			std::string list;
+			for (size_t i = 0; i < models.size(); i++)
+			{
+				if (i)
+					list.push_back('\x1F');
+				list += Escaped(models[i].m_name) + "|" + (models[i].m_on ? "1" : "0");
+			}
+			text += "rsp_models=" + list + "\n";
+		}
+		text += "rsp_prompt=" + Escaped(m_responder.Prompt()) + "\n";
+		text += "rsp_context=" + FormatI32(m_responder.Context()) + "\n";
+		text += "rsp_cooldown=" + FormatI32(m_responder.Cooldown()) + "\n";
+		text += "rsp_delay=" + FormatI32(m_responder.Delay()) + "\n";
+		text += "rsp_replymine=" + std::string(m_responder.ReplyMine() ? "1" : "0") + "\n";
+		text += "rsp_mentionme=" + std::string(m_responder.MentionMe() ? "1" : "0") + "\n";
+		text += "rsp_typing=" + std::string(m_responder.TypingOn() ? "1" : "0") + "\n";
+		text += "rsp_english=" + std::string(m_responder.English() ? "1" : "0") + "\n";
+		text += "rsp_aitext=" + std::string(m_responder.AiText() ? "1" : "0") + "\n";
+		text += "rsp_aggressive=" + std::string(m_responder.Aggressive() ? "1" : "0") + "\n";
+		text += "rsp_emojis=" + std::string(m_responder.Emojis() ? "1" : "0") + "\n";
+		text += "rsp_lowercase=" + std::string(m_responder.Lowercase() ? "1" : "0") + "\n";
+		text += "rsp_loose=" + std::string(m_responder.Loose() ? "1" : "0") + "\n";
+		text += "rsp_varied=" + std::string(m_responder.Varied() ? "1" : "0") + "\n";
+		text += "rsp_mirror=" + std::string(m_responder.Mirror() ? "1" : "0") + "\n";
+		text += "rsp_fillskip=" + std::string(m_responder.FillSkip() ? "1" : "0") + "\n";
+		text += "rsp_minlen=" + FormatI32(m_responder.MinLen()) + "\n";
+		text += "rsp_tone=" + FormatI32(m_responder.Tone()) + "\n";
+		text += "rsp_memon=" + std::string(m_responder.MemOn() ? "1" : "0") + "\n";
+		text += "rsp_smartdelay=" + std::string(m_responder.ReadDelay() ? "1" : "0") + "\n";
+		text += "rsp_summ=" + std::string(m_responder.SummaryOn() ? "1" : "0") + "\n";
+		{
+			auto mem = m_responder.MemoryDump();
+			for (size_t i = 0; i < mem.size(); i++)
+				text += "rspmem_" + mem[i].first + "=" + Escaped(mem[i].second) + "\n";
+		}
+		{
+			auto sums = m_responder.SummaryDump();
+			for (size_t i = 0; i < sums.size(); i++)
+				text += "rspsumm_" + sums[i].first + "=" + Escaped(sums[i].second) + "\n";
+		}
+		{
+			auto keywords = m_responder.Keywords();
+			std::string list;
+			for (size_t i = 0; i < keywords.size(); i++)
+			{
+				if (i)
+					list.push_back('\x1F');
+				list += Escaped(keywords[i]);
+			}
+			text += "rsp_keywords=" + list + "\n";
+		}
+		{
+			std::string watch;
+			auto channels = m_responder.WatchedChannels();
+			for (size_t i = 0; i < channels.size(); i++)
+			{
+				if (i)
+					watch += ",";
+				watch += channels[i].m_id;
+			}
+			text += "rsp_watch=" + watch + "\n";
+		}
+		text += "rsp_reply_as=";
+		for (size_t i = 0; i < m_rsp_accounts.size(); i++)
+		{
+			if (i)
+				text += ",";
+			text += m_rsp_accounts[i];
+		}
+		text += "\n";
+		text += "rsp_open=" + std::string(m_rsp_open ? "1" : "0") + "\n";
+		text += "rsp_filtermode=" + FormatI32(m_responder.FilterMode()) + "\n";
+		{
+			auto ids = m_responder.FilterIds();
+			std::string list;
+			for (size_t i = 0; i < ids.size(); i++)
+			{
+				if (i)
+					list.push_back('\x1F');
+				list += ids[i];
+			}
+			text += "rsp_filterids=" + list + "\n";
+		}
+		text += "rsp_dmon=" + std::string(m_responder.DmOn() ? "1" : "0") + "\n";
+		text += "rsp_judgeon=" + std::string(m_responder.JudgeOn() ? "1" : "0") + "\n";
+		text += "rsp_judgemodel=" + m_responder.JudgeModel() + "\n";
+		text += "rsp_visionon=" + std::string(m_responder.VisionOn() ? "1" : "0") + "\n";
+		text += "rsp_fx=" + FormatI32(m_responder.Fx()) + "\n";
+		text += "rsp_voicereply=" + std::string(m_responder.VoiceReply() ? "1" : "0") + "\n";
+		text += "[snipe]\n";
+		{
+			text += "snipe_on=" + std::string(m_snipe_cfg.m_on ? "1" : "0") + "\n";
+			text += "snipe_deleted=" + std::string(m_snipe_cfg.m_deleted ? "1" : "0") + "\n";
+			text += "snipe_edited=" + std::string(m_snipe_cfg.m_edited ? "1" : "0") + "\n";
+			text += "snipe_ghost=" + std::string(m_snipe_cfg.m_ghost ? "1" : "0") + "\n";
+			text += "snipe_mentions=" + std::string(m_snipe_cfg.m_mentions ? "1" : "0") + "\n";
+			text += "snipe_watchdog=" + std::string(m_snipe_cfg.m_watchdog ? "1" : "0") + "\n";
+			text += "snipe_joins=" + std::string(m_snipe_cfg.m_joins ? "1" : "0") + "\n";
+			text += "snipe_hook=" + m_snipe_cfg.m_hook + "\n";
+		}
+		text += "[rotator]\n";
+		text += "rot_status=" + Escaped(m_rot_cfg.m_status) + "\n";
+		text += "rot_statusint=" + FormatI32(m_rot_cfg.m_status_int) + "\n";
+		text += "rot_statuson=" + std::string(m_rot_cfg.m_status_on ? "1" : "0") + "\n";
+		text += "rot_act=" + Escaped(m_rot_cfg.m_act) + "\n";
+		text += "rot_acttype=" + FormatI32(m_rot_cfg.m_act_type) + "\n";
+		text += "rot_actint=" + FormatI32(m_rot_cfg.m_act_int) + "\n";
+		text += "rot_acton=" + std::string(m_rot_cfg.m_act_on ? "1" : "0") + "\n";
+		text += "rot_bio=" + Escaped(m_rot_cfg.m_bio) + "\n";
+		text += "rot_pron=" + Escaped(m_rot_cfg.m_pron) + "\n";
+		text += "dump_pages=" + FormatI32(m_dump_pages) + "\n";
 		auto tracked = m_tracker.All();
 		for (size_t i = 0; i < tracked.size(); i++)
 		{
@@ -324,6 +449,7 @@ namespace AvirA
 		size_t at = 0;
 		std::vector<std::string> watched;
 		std::vector<std::string> auto_watch;
+		std::vector<std::string> rsp_watch;
 		std::unordered_map<std::string, std::vector<S_AvatarHist>> avh_pending;
 		std::unordered_map<std::string, std::vector<S_AvatarHist>> bnh_pending;
 		while (at < text.size())
@@ -671,6 +797,168 @@ namespace AvirA
 					p = comma + 1;
 				}
 			}
+			if (line.rfind("rsp_interval=", 0) == 0)
+				m_responder.SetInterval(std::atoi(line.substr(13).c_str()));
+			if (line.rfind("rsp_base=", 0) == 0)
+				m_responder.Llm().SetBase(line.substr(9));
+			if (line.rfind("rsp_format=", 0) == 0)
+				m_responder.Llm().SetFormat(std::atoi(line.substr(11).c_str()));
+			if (line.rfind("rsp_key=", 0) == 0)
+				m_responder.Llm().SetKey(line.substr(8));
+			if (line.rfind("rsp_models=", 0) == 0)
+			{
+				std::vector<std::string> parts = SplitUnit(line.substr(11));
+				for (size_t i = 0; i < parts.size(); i++)
+				{
+					size_t bar = parts[i].rfind('|');
+					if (bar == std::string::npos)
+						continue;
+					std::string name = Unescaped(parts[i].substr(0, bar));
+					int index = m_responder.Llm().AddModel(name);
+					if (index >= 0)
+						m_responder.Llm().SetModelOn((size_t)index, parts[i].substr(bar + 1) == "1");
+				}
+			}
+			if (line.rfind("rsp_prompt=", 0) == 0)
+				m_responder.SetPrompt(Unescaped(line.substr(11)));
+			if (line.rfind("rsp_context=", 0) == 0)
+				m_responder.SetContext(std::atoi(line.substr(12).c_str()));
+			if (line.rfind("rsp_cooldown=", 0) == 0)
+				m_responder.SetCooldown(std::atoi(line.substr(13).c_str()));
+			if (line.rfind("rsp_delay=", 0) == 0)
+				m_responder.SetDelay(std::atoi(line.substr(10).c_str()));
+			if (line.rfind("rsp_replymine=", 0) == 0)
+				m_responder.SetReplyMine(Trimmed(line.substr(14)) == "1");
+			if (line.rfind("rsp_mentionme=", 0) == 0)
+				m_responder.SetMentionMe(Trimmed(line.substr(14)) == "1");
+			if (line.rfind("rsp_typing=", 0) == 0)
+				m_responder.SetTypingOn(Trimmed(line.substr(11)) == "1");
+			if (line.rfind("rsp_english=", 0) == 0)
+				m_responder.SetEnglish(Trimmed(line.substr(12)) == "1");
+			if (line.rfind("rsp_aitext=", 0) == 0)
+				m_responder.SetAiText(Trimmed(line.substr(11)) == "1");
+			if (line.rfind("rsp_aggressive=", 0) == 0)
+				m_responder.SetAggressive(Trimmed(line.substr(15)) == "1");
+			if (line.rfind("rsp_tone=", 0) == 0)
+				m_responder.SetTone(std::atoi(line.substr(9).c_str()));
+			if (line.rfind("rsp_memon=", 0) == 0)
+				m_responder.SetMemOn(Trimmed(line.substr(10)) == "1");
+			if (line.rfind("rsp_smartdelay=", 0) == 0)
+				m_responder.SetReadDelay(Trimmed(line.substr(15)) == "1");
+			if (line.rfind("rsp_summ=", 0) == 0)
+				m_responder.SetSummaryOn(Trimmed(line.substr(9)) == "1");
+			if (line.rfind("rspmem_", 0) == 0)
+			{
+				size_t eq = line.find('=');
+				if (eq != std::string::npos && eq > 7)
+					m_responder.RestoreMemory(line.substr(7, eq - 7), Unescaped(line.substr(eq + 1)));
+			}
+			if (line.rfind("rspsumm_", 0) == 0)
+			{
+				size_t eq = line.find('=');
+				if (eq != std::string::npos && eq > 8)
+					m_responder.RestoreSummary(line.substr(8, eq - 8), Unescaped(line.substr(eq + 1)));
+			}
+			if (line.rfind("rsp_emojis=", 0) == 0)
+				m_responder.SetEmojis(Trimmed(line.substr(11)) == "1");
+			if (line.rfind("rsp_lowercase=", 0) == 0)
+				m_responder.SetLowercase(Trimmed(line.substr(14)) == "1");
+			if (line.rfind("rsp_loose=", 0) == 0)
+				m_responder.SetLoose(Trimmed(line.substr(10)) == "1");
+			if (line.rfind("rsp_varied=", 0) == 0)
+				m_responder.SetVaried(Trimmed(line.substr(11)) == "1");
+			if (line.rfind("rsp_mirror=", 0) == 0)
+				m_responder.SetMirror(Trimmed(line.substr(11)) == "1");
+			if (line.rfind("rsp_fillskip=", 0) == 0)
+				m_responder.SetFillSkip(Trimmed(line.substr(13)) == "1");
+			if (line.rfind("rsp_minlen=", 0) == 0)
+				m_responder.SetMinLen(std::atoi(line.substr(11).c_str()));
+			if (line.rfind("rsp_keywords=", 0) == 0)
+				m_responder.SetKeywords(SplitUnit(line.substr(13)));
+			if (line.rfind("rsp_watch=", 0) == 0)
+			{
+				std::string list = line.substr(10);
+				size_t p = 0;
+				while (p < list.size())
+				{
+					size_t comma = list.find(',', p);
+					std::string id = Trimmed(list.substr(p, comma == std::string::npos ? std::string::npos : comma - p));
+					if (!id.empty())
+						rsp_watch.push_back(id);
+					if (comma == std::string::npos)
+						break;
+					p = comma + 1;
+				}
+			}
+			if (line.rfind("rsp_reply_as=", 0) == 0)
+			{
+				std::string list = line.substr(13);
+				size_t p = 0;
+				while (p < list.size())
+				{
+					size_t comma = list.find(',', p);
+					std::string id = Trimmed(list.substr(p, comma == std::string::npos ? std::string::npos : comma - p));
+					if (!id.empty())
+						m_rsp_accounts.push_back(id);
+					if (comma == std::string::npos)
+						break;
+					p = comma + 1;
+				}
+			}
+			if (line.rfind("rsp_open=", 0) == 0)
+				m_rsp_open = Trimmed(line.substr(9)) == "1";
+			if (line.rfind("rsp_filtermode=", 0) == 0)
+				m_responder.SetFilterMode(std::atoi(line.substr(15).c_str()));
+			if (line.rfind("rsp_filterids=", 0) == 0)
+				m_responder.SetFilterIds(SplitUnit(line.substr(14)));
+			if (line.rfind("rsp_dmon=", 0) == 0)
+				m_responder.SetDmOn(Trimmed(line.substr(9)) == "1");
+			if (line.rfind("rsp_judgeon=", 0) == 0)
+				m_responder.SetJudgeOn(Trimmed(line.substr(12)) == "1");
+			if (line.rfind("rsp_judgemodel=", 0) == 0)
+				m_responder.SetJudgeModel(line.substr(15));
+			if (line.rfind("rsp_visionon=", 0) == 0)
+				m_responder.SetVisionOn(Trimmed(line.substr(13)) == "1");
+			if (line.rfind("rsp_fx=", 0) == 0)
+				m_responder.SetFx(std::atoi(line.substr(7).c_str()));
+			if (line.rfind("rsp_voicereply=", 0) == 0)
+				m_responder.SetVoiceReply(Trimmed(line.substr(15)) == "1");
+			if (line.rfind("snipe_on=", 0) == 0)
+				m_snipe_cfg.m_on = Trimmed(line.substr(9)) == "1";
+			if (line.rfind("snipe_deleted=", 0) == 0)
+				m_snipe_cfg.m_deleted = Trimmed(line.substr(14)) == "1";
+			if (line.rfind("snipe_edited=", 0) == 0)
+				m_snipe_cfg.m_edited = Trimmed(line.substr(13)) == "1";
+			if (line.rfind("snipe_ghost=", 0) == 0)
+				m_snipe_cfg.m_ghost = Trimmed(line.substr(12)) == "1";
+			if (line.rfind("snipe_mentions=", 0) == 0)
+				m_snipe_cfg.m_mentions = Trimmed(line.substr(15)) == "1";
+			if (line.rfind("snipe_watchdog=", 0) == 0)
+				m_snipe_cfg.m_watchdog = Trimmed(line.substr(15)) == "1";
+			if (line.rfind("snipe_joins=", 0) == 0)
+				m_snipe_cfg.m_joins = Trimmed(line.substr(12)) == "1";
+			if (line.rfind("snipe_hook=", 0) == 0)
+				m_snipe_cfg.m_hook = line.substr(11);
+			if (line.rfind("rot_status=", 0) == 0)
+				m_rot_cfg.m_status = Unescaped(line.substr(11));
+			if (line.rfind("rot_statusint=", 0) == 0)
+				m_rot_cfg.m_status_int = std::atoi(line.substr(14).c_str());
+			if (line.rfind("rot_statuson=", 0) == 0)
+				m_rot_cfg.m_status_on = Trimmed(line.substr(13)) == "1";
+			if (line.rfind("rot_act=", 0) == 0)
+				m_rot_cfg.m_act = Unescaped(line.substr(8));
+			if (line.rfind("rot_acttype=", 0) == 0)
+				m_rot_cfg.m_act_type = std::atoi(line.substr(12).c_str());
+			if (line.rfind("rot_actint=", 0) == 0)
+				m_rot_cfg.m_act_int = std::atoi(line.substr(11).c_str());
+			if (line.rfind("rot_acton=", 0) == 0)
+				m_rot_cfg.m_act_on = Trimmed(line.substr(10)) == "1";
+			if (line.rfind("rot_bio=", 0) == 0)
+				m_rot_cfg.m_bio = Unescaped(line.substr(8));
+			if (line.rfind("rot_pron=", 0) == 0)
+				m_rot_cfg.m_pron = Unescaped(line.substr(9));
+			if (line.rfind("dump_pages=", 0) == 0)
+				m_dump_pages = std::atoi(line.substr(11).c_str());
 			if (line.rfind("nicksec=", 0) == 0)
 			{
 				int seconds = std::atoi(line.substr(8).c_str());
@@ -800,6 +1088,8 @@ namespace AvirA
 		m_spammer.ApplyFavorites(m_saved_favs);
 		for (size_t i = 0; i < auto_watch.size(); i++)
 			m_auto.SetWatch(auto_watch[i], true);
+		for (size_t i = 0; i < rsp_watch.size(); i++)
+			m_responder.SetWatch(rsp_watch[i], true);
 		for (size_t i = 0; i < watched.size(); i++)
 			m_tracker.Restore(watched[i]);
 		for (auto& pair : avh_pending)
@@ -839,6 +1129,60 @@ namespace AvirA
 	C_Auto* C_Store::Auto()
 	{
 		return &m_auto;
+	}
+
+	C_Responder* C_Store::Responder()
+	{
+		return &m_responder;
+	}
+
+	C_Snipe* C_Store::Snipe()
+	{
+		return &m_snipe;
+	}
+
+	C_Store::S_SnipeCfg C_Store::SnipeCfg() const
+	{
+		return m_snipe_cfg;
+	}
+
+	void C_Store::SetSnipeCfg(const S_SnipeCfg& cfg)
+	{
+		m_snipe_cfg = cfg;
+		m_snipe.SetOn(cfg.m_on);
+		m_snipe.SetLogDeleted(cfg.m_deleted);
+		m_snipe.SetLogEdited(cfg.m_edited);
+		m_snipe.SetLogGhost(cfg.m_ghost);
+		m_snipe.SetLogMentions(cfg.m_mentions);
+		m_snipe.SetLogWatchdog(cfg.m_watchdog);
+		m_snipe.SetLogJoins(cfg.m_joins);
+		m_snipe.SetHook(cfg.m_hook);
+		m_snipe.SetMe(m_me_id);
+		std::vector<std::string> watch;
+		watch.push_back(m_me_id);
+		for (auto& item : m_tracker.All())
+			watch.push_back(item->m_id);
+		m_snipe.SetWatchUsers(watch);
+	}
+
+	C_Store::S_RotCfg C_Store::RotCfg() const
+	{
+		return m_rot_cfg;
+	}
+
+	void C_Store::SetRotCfg(const S_RotCfg& cfg)
+	{
+		m_rot_cfg = cfg;
+	}
+
+	int C_Store::DumpPages() const
+	{
+		return m_dump_pages;
+	}
+
+	void C_Store::SetDumpPages(int pages)
+	{
+		m_dump_pages = pages < 1 ? 1 : (pages > 50 ? 50 : pages);
 	}
 
 	C_Typing* C_Store::Typing()
@@ -987,6 +1331,26 @@ namespace AvirA
 	void C_Store::SetAutoAccounts(const std::vector<std::string>& ids)
 	{
 		m_auto_accounts = ids;
+	}
+
+	std::vector<std::string> C_Store::ResponderAccounts() const
+	{
+		return m_rsp_accounts;
+	}
+
+	void C_Store::SetResponderAccounts(const std::vector<std::string>& ids)
+	{
+		m_rsp_accounts = ids;
+	}
+
+	bool C_Store::ResponderOpen() const
+	{
+		return m_rsp_open;
+	}
+
+	void C_Store::SetResponderOpen(bool value)
+	{
+		m_rsp_open = value;
 	}
 
 	std::vector<C_Store::S_TemplateItem> C_Store::Templates() const

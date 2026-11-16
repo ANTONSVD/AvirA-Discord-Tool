@@ -465,6 +465,14 @@ namespace AvirA
 		Set(key, FromInt(value));
 	}
 
+	void C_Json::Set(const std::string& key, double value)
+	{
+		C_Json item;
+		item.m_type = E_JsonType::Number;
+		item.m_number = value;
+		Set(key, item);
+	}
+
 	void C_Json::Set(const std::string& key, bool value)
 	{
 		Set(key, FromBool(value));

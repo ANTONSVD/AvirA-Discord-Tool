@@ -58,6 +58,7 @@ namespace AvirA
 		void OnPresence(const std::string& id, const std::string& status, const std::vector<S_Activity>& games);
 		void OnChunk(const std::string& guild, const std::vector<std::string>& members, const std::vector<S_ChunkPresence>& presences);
 		std::string GatewayState() const;
+		C_Gateway* Gateway();
 
 		C_Webhook* Webhook();
 

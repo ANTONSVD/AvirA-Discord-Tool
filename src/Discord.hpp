@@ -80,12 +80,34 @@ namespace AvirA
 		int m_nitro = 0;
 	};
 
-	struct S_Sound
-	{
-		std::string m_id;
-		std::string m_name;
-		std::string m_guild;
-	};
+struct S_Sound
+{
+	std::string m_id;
+	std::string m_name;
+	std::string m_guild;
+};
+
+struct S_Role
+{
+	std::string m_id;
+	std::string m_name;
+	int m_color = 0;
+	bool m_managed = false;
+};
+
+struct S_Sticker
+{
+	std::string m_id;
+	std::string m_name;
+};
+
+struct S_GuildMember
+{
+	std::string m_id;
+	std::string m_nick;
+	bool m_bot = false;
+	std::vector<std::string> m_roles;
+};
 
 	class C_DiscordClient
 	{
@@ -131,6 +153,17 @@ namespace AvirA
 		bool SendTyping(const std::string& channel, std::string& error, double* retry_after = nullptr, bool* was_global = nullptr);
 		bool DeleteMessage(const std::string& channel, const std::string& id);
 		bool PostWebhook(const std::string& url, const std::string& text);
+		bool SendVoiceMessage(const std::string& channel, const std::string& path, std::string& error, std::string* out_id = nullptr);
+		bool FetchRoles(const std::string& guild, std::vector<S_Role>& out);
+		bool FetchStickers(const std::string& guild, std::vector<S_Sticker>& out);
+		bool FetchMembersPage(const std::string& guild, const std::string& after, std::vector<S_GuildMember>& out);
+		bool CreateRole(const std::string& guild, const std::string& name, int color, std::string& out_id, std::string& error);
+		bool CreateGuildChannel(const std::string& guild, const std::string& name, int type, const std::string& parent, std::string& out_id, std::string& error);
+		bool CreateEmoji(const std::string& guild, const std::string& name, const std::string& image_uri, std::string& out_id, std::string& error);
+		bool PatchSettings(const std::string& json, std::string& error);
+		bool PatchProfile(const std::string& bio, const std::string& pronouns, std::string& error);
+		bool UploadSoundboard(const std::string& guild, const std::string& name, const std::string& sound_uri, std::string& out_id, std::string& error);
+		bool PlaySoundboard(const std::string& channel, const std::string& sound_id, const std::string& source_guild, std::string& error);
 		static std::string UrlEncode(const std::string& text);
 
 		static S_Profile ProfileFromJson(const C_Json& root);

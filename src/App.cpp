@@ -1,5 +1,7 @@
 #include "App.hpp"
 #include "Theme.hpp"
+#include "TextFx.hpp"
+#include "Sapi.hpp"
 #include "imgui.h"
 #include <Windows.h>
 #include <commdlg.h>
@@ -17,6 +19,62 @@ namespace AvirA
 		m_track_interval = m_store.Tracker()->Interval();
 		m_auto_interval = m_store.Auto()->Interval();
 		m_typing_interval = m_store.Typing()->Interval();
+		m_rsp_open = m_store.ResponderOpen();
+		m_rsp_interval = m_store.Responder()->Interval();
+		m_rsp_context = m_store.Responder()->Context();
+		m_rsp_min_len = m_store.Responder()->MinLen();
+		m_rsp_cooldown = m_store.Responder()->Cooldown();
+		m_rsp_delay = m_store.Responder()->Delay();
+		m_rsp_reply_mine = m_store.Responder()->ReplyMine();
+		m_rsp_mention_me = m_store.Responder()->MentionMe();
+		m_rsp_typing = m_store.Responder()->TypingOn();
+		m_rsp_format = m_store.Responder()->Llm().Format();
+		m_rsp_min_len = m_store.Responder()->MinLen();
+		m_rsp_dm_on = m_store.Responder()->DmOn();
+		m_rsp_judge_on = m_store.Responder()->JudgeOn();
+		m_rsp_vision_on = m_store.Responder()->VisionOn();
+		m_rsp_fx = m_store.Responder()->Fx();
+		m_rsp_voice_reply = m_store.Responder()->VoiceReply();
+		strncpy_s(m_rsp_judge_model, m_store.Responder()->JudgeModel().c_str(), sizeof(m_rsp_judge_model) - 1);
+		{
+			auto ids = m_store.Responder()->FilterIds();
+			std::string joined;
+			for (size_t i = 0; i < ids.size(); i++)
+			{
+				if (i)
+					joined += ",";
+				joined += ids[i];
+			}
+			strncpy_s(m_rsp_filter_ids, joined.c_str(), sizeof(m_rsp_filter_ids) - 1);
+		}
+		strncpy_s(m_rsp_base, m_store.Responder()->Llm().Base().c_str(), sizeof(m_rsp_base) - 1);
+		strncpy_s(m_rsp_key, m_store.Responder()->Llm().Key().c_str(), sizeof(m_rsp_key) - 1);
+		strncpy_s(m_rsp_prompt, m_store.Responder()->Prompt().c_str(), sizeof(m_rsp_prompt) - 1);
+		{
+			C_Store::S_SnipeCfg sc = m_store.SnipeCfg();
+			m_snipe_on = sc.m_on;
+			m_snipe_deleted = sc.m_deleted;
+			m_snipe_edited = sc.m_edited;
+			m_snipe_ghost = sc.m_ghost;
+			m_snipe_mentions = sc.m_mentions;
+			m_snipe_watchdog = sc.m_watchdog;
+			m_snipe_joins = sc.m_joins;
+			strncpy_s(m_snipe_hook, sc.m_hook.c_str(), sizeof(m_snipe_hook) - 1);
+		}
+		{
+			C_Store::S_RotCfg rc = m_store.RotCfg();
+			strncpy_s(m_rot_status, rc.m_status.c_str(), sizeof(m_rot_status) - 1);
+			m_rot_status_int = rc.m_status_int;
+			m_rot_status_on = rc.m_status_on;
+			strncpy_s(m_rot_act, rc.m_act.c_str(), sizeof(m_rot_act) - 1);
+			m_rot_act_type = rc.m_act_type;
+			m_rot_act_int = rc.m_act_int;
+			m_rot_act_on = rc.m_act_on;
+			strncpy_s(m_rot_bio, rc.m_bio.c_str(), sizeof(m_rot_bio) - 1);
+			strncpy_s(m_rot_pron, rc.m_pron.c_str(), sizeof(m_rot_pron) - 1);
+			m_dump_pages = m_store.DumpPages();
+		}
+		Sapi::Voices(m_tts_voices);
 		m_store.Accent(m_accent[0], m_accent[1], m_accent[2]);
 		C_Theme::m_accent_r = m_accent[0];
 		C_Theme::m_accent_g = m_accent[1];
@@ -139,6 +197,24 @@ namespace AvirA
 		return text.substr(0, at) + "...";
 	}
 
+	static std::vector<std::string> SplitIds(const std::string& text)
+	{
+		std::vector<std::string> out;
+		std::unordered_set<std::string> seen;
+		size_t at = 0;
+		while (at < text.size())
+		{
+			size_t end = text.find_first_of(",; \n\t", at);
+			std::string part = Trimmed(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
+			if (!part.empty() && seen.insert(part).second)
+				out.push_back(part);
+			if (end == std::string::npos)
+				break;
+			at = end + 1;
+		}
+		return out;
+	}
+
 	void C_App::PickFilesViaDialog()
 	{
 		wchar_t buffer[32768] = {};
@@ -228,8 +304,12 @@ namespace AvirA
 
 	void C_App::LogoutSession()
 	{
+		m_voip_on = false;
+		m_rot_status_on = false;
+		m_rot_act_on = false;
 		m_store.Tracker()->Stop();
 		m_store.Auto()->Stop();
+		m_store.Responder()->Stop();
 		m_store.Typing()->Stop();
 		m_store.SetToken("");
 		m_store.Client()->Clear();
@@ -1259,6 +1339,22 @@ namespace AvirA
 		ImGui::Checkbox("TTS", &m_send_tts);
 		ImGui::SameLine();
 		ImGui::TextDisabled("voice readout on receivers");
+		ImGui::PushItemWidth(160);
+		const char* send_fx_names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
+		ImGui::Combo("##sendfx", &m_send_fx, send_fx_names, 9);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(110);
+		ImGui::SliderInt("Zalgo##sendz", &m_send_zalgo, 1, 10);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Apply fx##send") && m_send_fx != 0)
+		{
+			std::string fx = TextFx::Apply(m_send_fx, m_message_edit, m_send_zalgo);
+			strncpy_s(m_message_edit, fx.c_str(), sizeof(m_message_edit) - 1);
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("transforms the message text in place");
 		size_t picked = m_store.Spammer()->PickedCount();
 		std::string send_label = "Send to " + FormatU64(picked);
 		if (m_spam_busy)
@@ -1448,6 +1544,572 @@ namespace AvirA
 			}
 		}
 		ImGui::EndChild();
+
+		{
+			C_Responder* responder = m_store.Responder();
+			responder->SetSnapshot(FlatChannels());
+			responder->SetMyId(m_store.MeId());
+			responder->SetIdentity(m_store.MeName());
+			{
+				std::vector<S_ResponderAccount> push;
+				auto picked = m_store.ResponderAccounts();
+				auto accounts = m_store.Accounts();
+				for (size_t i = 0; i < picked.size(); i++)
+				{
+					for (size_t k = 0; k < accounts.size(); k++)
+					{
+						if (accounts[k].m_id == picked[i])
+						{
+							S_ResponderAccount item;
+							item.m_id = accounts[k].m_id;
+							item.m_name = accounts[k].m_name;
+							item.m_client.SetToken(accounts[k].m_token);
+							push.push_back(item);
+							break;
+						}
+					}
+				}
+				responder->SetAccounts(push);
+			}
+			bool open = ImGui::CollapsingHeader("LLM Auto responder", (m_rsp_open ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_AllowOverlap);
+			if (open != m_rsp_open)
+			{
+				m_rsp_open = open;
+				m_store.SetResponderOpen(open);
+				m_store_dirty = true;
+			}
+			if (open)
+			{
+				ImGui::BeginChild("rsp_top", ImVec2(0, 62), true);
+				ImGui::TextDisabled("Answers when someone replies to our messages or mentions us, powered by LLM");
+				bool running = responder->Running();
+				if (C_Theme::FadedButton("##rsprun", running ? "Stop" : "Start", running, 90))
+				{
+					if (running)
+						responder->Stop();
+					else if (m_store.Logged())
+						responder->Start();
+					else
+						m_rsp_test = "Login first";
+				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Check now"))
+				{
+					if (!m_rsp_busy)
+					{
+						m_rsp_busy = true;
+						C_Responder* tool = m_store.Responder();
+						std::thread([this, tool]() {
+							tool->PollOnce();
+							m_rsp_busy = false;
+						}).detach();
+					}
+				}
+				if (m_rsp_busy)
+				{
+					ImGui::SameLine();
+					C_Theme::Spinner("##rspspin", 16, 2.5f);
+				}
+				ImGui::SameLine();
+				ImGui::PushItemWidth(110);
+				if (ImGui::SliderInt("Every, sec", &m_rsp_interval, 2, 120))
+				{
+					responder->SetInterval(m_rsp_interval);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::PushItemWidth(110);
+				if (ImGui::SliderInt("Cooldown s", &m_rsp_cooldown, 0, 120))
+				{
+					responder->SetCooldown(m_rsp_cooldown);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::PushItemWidth(110);
+				if (ImGui::SliderInt("Delay max s", &m_rsp_delay, 0, 15))
+				{
+					responder->SetDelay(m_rsp_delay);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				bool rsp_smart = responder->ReadDelay();
+				if (ImGui::Checkbox("Smart##rspsmart", &rsp_smart))
+				{
+					responder->SetReadDelay(rsp_smart);
+					m_store_dirty = true;
+				}
+				ImGui::EndChild();
+
+				ImGui::BeginChild("rsp_llm", ImVec2(0, 240), true);
+				ImGui::Text("Provider");
+				ImGui::PushItemWidth(-110);
+				if (ImGui::InputTextWithHint("##rspbase", "https://inference.dahl.global/v1", m_rsp_base, sizeof(m_rsp_base)))
+				{
+					responder->Llm().SetBase(m_rsp_base);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::PushItemWidth(320);
+				const char* rsp_formats[] = { "Chat completions (/chat/completions)", "Anthropic messages (/v1/messages)" };
+				if (ImGui::Combo("API format", &m_rsp_format, rsp_formats, 2))
+				{
+					responder->Llm().SetFormat(m_rsp_format);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::PushItemWidth(-110);
+				bool rsp_key_changed = ImGui::InputTextWithHint("##rspkey", "API key", m_rsp_key, sizeof(m_rsp_key), m_rsp_show_key ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_Password);
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				if (ImGui::SmallButton(m_rsp_show_key ? "Hide" : "Show"))
+					m_rsp_show_key = !m_rsp_show_key;
+				if (rsp_key_changed)
+				{
+					responder->Llm().SetKey(m_rsp_key);
+					m_store_dirty = true;
+				}
+				if (m_rsp_test_busy)
+				{
+					ImGui::BeginDisabled();
+					ImGui::SmallButton("Test");
+					ImGui::EndDisabled();
+					ImGui::SameLine();
+					C_Theme::Spinner("##rsptestspin", 14, 2.0f);
+				}
+				else if (ImGui::SmallButton("Test"))
+				{
+					m_rsp_test_busy = true;
+					m_rsp_test.clear();
+					C_Llm* llm = &responder->Llm();
+					std::thread([this, llm]() {
+						std::string status;
+						llm->Test(status);
+						m_rsp_test = status;
+						m_rsp_test_busy = false;
+					}).detach();
+				}
+				if (!m_rsp_test.empty())
+				{
+					ImGui::SameLine();
+					bool good = m_rsp_test.rfind("OK ", 0) == 0;
+					ImGui::TextColored(good ? ImVec4(0.45f, 0.85f, 0.55f, 1.0f) : ImVec4(1, 0.45f, 0.45f, 1), "%s", m_rsp_test.c_str());
+				}
+				ImGui::Separator();
+				ImGui::Text("Models");
+				ImGui::SameLine();
+				ImGui::TextDisabled("Replies rotate through enabled models");
+				ImGui::BeginChild("rsp_models", ImVec2(0, 74), true);
+				auto models = responder->Llm().Models();
+				for (size_t i = 0; i < models.size(); i++)
+				{
+					if (ImGui::SmallButton(("x##rspmdel" + FormatU64(i)).c_str()))
+					{
+						responder->Llm().RemoveModel(i);
+						m_store_dirty = true;
+						break;
+					}
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", models[i].m_name.c_str());
+					ImGui::SameLine(ImGui::GetWindowWidth() - 40);
+					bool model_on = models[i].m_on;
+					if (ImGui::Checkbox(("##rspon" + FormatU64(i)).c_str(), &model_on))
+					{
+						responder->Llm().SetModelOn(i, model_on);
+						m_store_dirty = true;
+					}
+				}
+				if (models.empty())
+					ImGui::TextDisabled("No models yet. Add one below or fetch the list.");
+				ImGui::EndChild();
+				ImGui::PushItemWidth(-240);
+				bool rsp_model_submit = ImGui::InputTextWithHint("##rspmodel", "Model name or id, Enter to add", m_rsp_model, sizeof(m_rsp_model), ImGuiInputTextFlags_EnterReturnsTrue);
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				bool rsp_model_add = ImGui::SmallButton("Add model");
+				if ((rsp_model_submit || rsp_model_add) && !Trimmed(m_rsp_model).empty())
+				{
+					if (responder->Llm().AddModel(m_rsp_model) >= 0)
+					{
+						memset(m_rsp_model, 0, sizeof(m_rsp_model));
+						m_store_dirty = true;
+					}
+				}
+				ImGui::SameLine();
+				if (m_rsp_fetch_busy)
+				{
+					ImGui::BeginDisabled();
+					ImGui::SmallButton("Fetch list");
+					ImGui::EndDisabled();
+					ImGui::SameLine();
+					C_Theme::Spinner("##rspfetchspin", 14, 2.0f);
+				}
+				else if (ImGui::SmallButton("Fetch list"))
+				{
+					m_rsp_fetch_busy = true;
+					m_rsp_fetch_error.clear();
+					m_rsp_found.clear();
+					C_Llm* llm = &responder->Llm();
+					std::thread([this, llm]() {
+						std::vector<std::string> found;
+						std::string error;
+						if (llm->FetchModels(found, error))
+							m_rsp_found = found;
+						else
+							m_rsp_fetch_error = error;
+						m_rsp_fetch_busy = false;
+					}).detach();
+				}
+				if (!m_rsp_fetch_error.empty())
+					ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "%s", m_rsp_fetch_error.c_str());
+				if (!m_rsp_found.empty())
+				{
+					ImGui::BeginChild("rsp_found", ImVec2(0, 70), true);
+					ImGui::TextDisabled("Found %llu, click to add:", (unsigned long long)m_rsp_found.size());
+					for (size_t i = 0; i < m_rsp_found.size(); i++)
+					{
+						if (ImGui::SmallButton(("+ " + m_rsp_found[i] + "##rspf" + FormatU64(i)).c_str()))
+						{
+							if (responder->Llm().AddModel(m_rsp_found[i]) >= 0)
+								m_store_dirty = true;
+							break;
+						}
+					}
+					ImGui::EndChild();
+				}
+				ImGui::EndChild();
+
+				ImGui::BeginChild("rsp_cfg", ImVec2(0, 430), true);
+				ImGui::Text("Persona prompt");
+				ImGui::SameLine();
+				ImGui::TextDisabled("empty = built-in casual user persona");
+				ImGui::PushItemWidth(-1);
+				if (ImGui::InputTextMultiline("##rspprompt", m_rsp_prompt, sizeof(m_rsp_prompt), ImVec2(-1, 46)))
+				{
+					responder->SetPrompt(m_rsp_prompt);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::Separator();
+				bool rsp_reply = responder->ReplyMine();
+				if (ImGui::Checkbox("Reply to mine", &rsp_reply))
+				{
+					responder->SetReplyMine(rsp_reply);
+					m_rsp_reply_mine = rsp_reply;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_mention = responder->MentionMe();
+				if (ImGui::Checkbox("Mention me", &rsp_mention))
+				{
+					responder->SetMentionMe(rsp_mention);
+					m_rsp_mention_me = rsp_mention;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_typing = responder->TypingOn();
+				if (ImGui::Checkbox("Typing dots", &rsp_typing))
+				{
+					responder->SetTypingOn(rsp_typing);
+					m_rsp_typing = rsp_typing;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("Ctx msgs:");
+				ImGui::SameLine();
+				ImGui::PushItemWidth(100);
+				if (ImGui::SliderInt("##rspctx", &m_rsp_context, 4, 40))
+				{
+					responder->SetContext(m_rsp_context);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				bool rsp_summ = responder->SummaryOn();
+				if (ImGui::Checkbox("Summarize##rspsum", &rsp_summ))
+				{
+					responder->SetSummaryOn(rsp_summ);
+					m_store_dirty = true;
+				}
+				bool rsp_fillskip = responder->FillSkip();
+				if (ImGui::Checkbox("Skip fillers##rspfs", &rsp_fillskip))
+				{
+					responder->SetFillSkip(rsp_fillskip);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("Min len:");
+				ImGui::SameLine();
+				ImGui::PushItemWidth(90);
+				if (ImGui::SliderInt("##rspminlen", &m_rsp_min_len, 0, 50))
+				{
+					responder->SetMinLen(m_rsp_min_len);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::TextDisabled("ok/lol/ahah with no question = no answer");
+				bool rsp_english = responder->English();
+				if (ImGui::Checkbox("English##rspe", &rsp_english))
+				{
+					responder->SetEnglish(rsp_english);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_aitext = responder->AiText();
+				if (ImGui::Checkbox("AI style text##rspai", &rsp_aitext))
+				{
+					responder->SetAiText(rsp_aitext);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				const char* rsp_tones[] = { "Tone: normal", "Tone: aggressive", "Tone: xivivide" };
+				int rsp_tone = responder->Tone();
+				ImGui::PushItemWidth(130);
+				if (ImGui::Combo("##rsptone", &rsp_tone, rsp_tones, 3))
+				{
+					responder->SetTone(rsp_tone);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				bool rsp_emojis = responder->Emojis();
+				if (ImGui::Checkbox("Emojis##rspem", &rsp_emojis))
+				{
+					responder->SetEmojis(rsp_emojis);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_lowercase = responder->Lowercase();
+				if (ImGui::Checkbox("Lowercase##rsplc", &rsp_lowercase))
+				{
+					responder->SetLowercase(rsp_lowercase);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_varied = responder->Varied();
+				if (ImGui::Checkbox("No repeat##rspnr", &rsp_varied))
+				{
+					responder->SetVaried(rsp_varied);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				bool rsp_mirror = responder->Mirror();
+				if (ImGui::Checkbox("Mirror style##rspms", &rsp_mirror))
+				{
+					responder->SetMirror(rsp_mirror);
+					m_store_dirty = true;
+				}
+				bool rsp_loose_tmp = responder->Loose();
+				if (ImGui::Checkbox("Context scan##rspls", &rsp_loose_tmp))
+				{
+					responder->SetLoose(rsp_loose_tmp);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("also answer plain messages aimed at us in dialogue, no tag and no reply needed, model decides by context");
+				ImGui::SameLine();
+				bool rsp_mem = responder->MemOn();
+				if (ImGui::Checkbox("Memory##rspmem", &rsp_mem))
+				{
+					responder->SetMemOn(rsp_mem);
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("remembers facts about people between days, cards grow as you talk and ride into every prompt");
+				const char* rsp_filter_names[] = { "Filter: off", "Filter: blacklist", "Filter: whitelist" };
+				int rsp_fm = responder->FilterMode();
+				ImGui::PushItemWidth(140);
+				if (ImGui::Combo("##rspfm", &rsp_fm, rsp_filter_names, 3))
+				{
+					responder->SetFilterMode(rsp_fm);
+					m_rsp_filter_mode = rsp_fm;
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::PushItemWidth(-60);
+				bool rsp_fids = ImGui::InputTextWithHint("##rspfids", "user ids for the filter, comma separated", m_rsp_filter_ids, sizeof(m_rsp_filter_ids));
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::TextDisabled("blacklist = never answer them, whitelist = only them");
+				if (rsp_fids)
+					responder->SetFilterIds(SplitIds(m_rsp_filter_ids));
+				bool rsp_dm = responder->DmOn();
+				if (ImGui::Checkbox("DM mode##rspdm", &rsp_dm))
+				{
+					responder->SetDmOn(rsp_dm);
+					m_rsp_dm_on = rsp_dm;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("answers personal messages in private chats, every message counts as addressed");
+				bool rsp_judge = responder->JudgeOn();
+				if (ImGui::Checkbox("Judge##rspjudge", &rsp_judge))
+				{
+					responder->SetJudgeOn(rsp_judge);
+					m_rsp_judge_on = rsp_judge;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::PushItemWidth(220);
+				bool rsp_jmodel = ImGui::InputTextWithHint("##rspjmodel", "judge model (empty = rotation)", m_rsp_judge_model, sizeof(m_rsp_judge_model));
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::TextDisabled("second call reviews replies: robotic, revealing or duplicate -> rewrite");
+				if (rsp_jmodel)
+					responder->SetJudgeModel(m_rsp_judge_model);
+				bool rsp_vision = responder->VisionOn();
+				if (ImGui::Checkbox("Vision##rspvis", &rsp_vision))
+				{
+					responder->SetVisionOn(rsp_vision);
+					m_rsp_vision_on = rsp_vision;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				const char* rsp_fx_names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
+				int rsp_fxv = responder->Fx();
+				ImGui::PushItemWidth(160);
+				if (ImGui::Combo("##rspfx", &rsp_fxv, rsp_fx_names, 9))
+				{
+					responder->SetFx(rsp_fxv);
+					m_rsp_fx = rsp_fxv;
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				bool rsp_voice = responder->VoiceReply();
+				if (ImGui::Checkbox("Voice reply##rspvr", &rsp_voice))
+				{
+					responder->SetVoiceReply(rsp_voice);
+					m_rsp_voice_reply = rsp_voice;
+					m_store_dirty = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("vision reads attached images, text fx transforms replies (ghost sends invisible), voice reply speaks TTS after text");
+				ImGui::PushItemWidth(220);
+				bool rsp_kw_submit = ImGui::InputTextWithHint("##rspkw", "Keyword filter, Enter to add (empty = answer all)", m_rsp_keyword, sizeof(m_rsp_keyword), ImGuiInputTextFlags_EnterReturnsTrue);
+				ImGui::PopItemWidth();
+				if (rsp_kw_submit && !Trimmed(m_rsp_keyword).empty())
+				{
+					std::vector<std::string> kws = responder->Keywords();
+					kws.push_back(Trimmed(m_rsp_keyword));
+					responder->SetKeywords(kws);
+					memset(m_rsp_keyword, 0, sizeof(m_rsp_keyword));
+					m_store_dirty = true;
+				}
+				auto rsp_keywords = responder->Keywords();
+				for (size_t i = 0; i < rsp_keywords.size(); i++)
+				{
+					if (i)
+						ImGui::SameLine();
+					if (ImGui::SmallButton((rsp_keywords[i] + "##rspkw" + FormatU64(i)).c_str()))
+					{
+						std::vector<std::string> kws = responder->Keywords();
+						kws.erase(kws.begin() + i);
+						responder->SetKeywords(kws);
+						m_store_dirty = true;
+						break;
+					}
+				}
+				if (!rsp_keywords.empty())
+					ImGui::TextDisabled("Only messages with these keywords get answers. Click keyword to remove.");
+				ImGui::Separator();
+				ImGui::TextDisabled("Reply as:");
+				ImGui::SameLine();
+				auto rsp_picked = m_store.ResponderAccounts();
+				auto rsp_accounts = m_store.Accounts();
+				for (size_t i = 0; i < rsp_accounts.size(); i++)
+				{
+					bool on = false;
+					for (size_t k = 0; k < rsp_picked.size(); k++)
+					{
+						if (rsp_picked[k] == rsp_accounts[i].m_id)
+						{
+							on = true;
+							break;
+						}
+					}
+					if (i)
+						ImGui::SameLine();
+					if (ImGui::Checkbox((rsp_accounts[i].m_name + "##rra" + rsp_accounts[i].m_id).c_str(), &on))
+					{
+						std::vector<std::string> next = rsp_picked;
+						if (on)
+							next.push_back(rsp_accounts[i].m_id);
+						else
+						{
+							for (size_t k = 0; k < next.size(); k++)
+							{
+								if (next[k] == rsp_accounts[i].m_id)
+								{
+									next.erase(next.begin() + k);
+									break;
+								}
+							}
+						}
+						m_store.SetResponderAccounts(next);
+						m_store_dirty = true;
+					}
+				}
+				if (rsp_accounts.empty())
+					ImGui::TextDisabled("no accounts");
+				else if (rsp_picked.empty())
+					ImGui::TextDisabled("Replies go from main account when nobody picked.");
+				ImGui::EndChild();
+
+				ImGui::BeginChild("rsp_watch", ImVec2(0, 96), true);
+				ImGui::TextDisabled("Watch in channels (Sender channels must be loaded):");
+				auto rsp_channels = FlatChannels();
+				int rsp_shown = 0;
+				for (size_t i = 0; i < rsp_channels.size() && rsp_shown < 60; i++)
+				{
+					bool watched = responder->IsWatched(rsp_channels[i].m_id);
+					std::string label = "#" + rsp_channels[i].m_name + "##rw" + rsp_channels[i].m_id;
+					if (ImGui::Checkbox(label.c_str(), &watched))
+					{
+						responder->SetWatch(rsp_channels[i].m_id, watched);
+						m_store_dirty = true;
+					}
+					if ((rsp_shown + 1) % 3 != 0)
+						ImGui::SameLine();
+					rsp_shown++;
+				}
+				if (rsp_channels.empty())
+					ImGui::TextDisabled("Empty. Load channels in Sender first.");
+				else
+					ImGui::TextDisabled("Watched: %llu. Empty watch means first 30 loaded.", (unsigned long long)responder->WatchCount());
+				ImGui::EndChild();
+
+				ImGui::BeginChild("rsp_log", ImVec2(0, 150), true);
+				ImGui::TextDisabled("Log:");
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Clear##rsplog"))
+					responder->ClearLogs();
+				ImGui::BeginChild("rsp_log_view", ImVec2(0, 0), false);
+				auto rsp_logs = responder->Logs();
+				for (int i = (int)rsp_logs.size() - 1; i >= 0; i--)
+				{
+					const S_ResponderLog& log = rsp_logs[i];
+					ImVec4 color = ImVec4(0.93f, 0.93f, 0.94f, 1.0f);
+					if (log.m_kind == "reply")
+						color = ImVec4(0.45f, 0.85f, 0.55f, 1.0f);
+					else if (log.m_kind == "error")
+						color = ImVec4(1.0f, 0.45f, 0.45f, 1.0f);
+					else if (log.m_kind == "skip")
+						color = ImVec4(0.62f, 0.62f, 0.68f, 1.0f);
+					ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.55f, 1), "[%s]", TimeString(log.m_stamp).c_str());
+					ImGui::SameLine();
+					ImGui::TextColored(color, "%s", ShortEmojiMarks(Utf8Cut(log.m_text, 160)).c_str());
+				}
+				if (rsp_logs.empty())
+					ImGui::TextDisabled("Nothing yet. Start, pick channels and wait for replies.");
+				ImGui::EndChild();
+				ImGui::EndChild();
+			}
+		}
 
 		ImGui::BeginChild("send_list", ImVec2(0, 300), true);
 		ImGui::Text("Servers and channels");
@@ -2775,13 +3437,14 @@ namespace AvirA
 		}
 	}
 
-	static std::vector<std::string> SplitIds(const std::string& text)
+
+	static std::vector<std::string> SplitRotLines(const std::string& text)
 	{
 		std::vector<std::string> out;
 		size_t at = 0;
 		while (at < text.size())
 		{
-			size_t end = text.find_first_of(",; \n\t", at);
+			size_t end = text.find('\n', at);
 			std::string part = Trimmed(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
 			if (!part.empty())
 				out.push_back(part);
@@ -2790,6 +3453,19 @@ namespace AvirA
 			at = end + 1;
 		}
 		return out;
+	}
+
+
+	static std::string AuthorName(const C_Json& data)
+	{
+		const C_Json* author = data.Find("author");
+		if (!author)
+			return "user";
+		std::string g = author->GetText("global_name");
+		if (!g.empty())
+			return g;
+		std::string u = author->GetText("username");
+		return u.empty() ? "user" : u;
 	}
 
 	static std::string Base64EncodeBytes(const std::string& data)
@@ -3069,42 +3745,69 @@ namespace AvirA
 			if (ImGui::SmallButton("Stop##ring"))
 				m_ring_done = m_ring_count;
 		}
-		else
-		{
-			if (ImGui::Button("Start ring spam", ImVec2(160, 0)))
+			else
 			{
-				std::string channel = Trimmed(m_ring_channel);
-				std::vector<std::string> users = SplitIds(m_ring_users);
-				int count = m_ring_count;
-				int delay = m_ring_delay;
-				if (channel.empty())
-					m_ring_error = "Need channel id";
-				else
+				if (ImGui::Button("Start ring spam", ImVec2(160, 0)))
 				{
-					m_ring_busy = true;
-					m_ring_done = 0;
-					m_ring_error.clear();
-					C_DiscordClient* client = m_store.Client();
-					std::thread([this, client, channel, users, count, delay]() {
-						int ok = 0;
-						for (int i = 0; i < count && m_ring_done < count; i++)
-						{
-							std::string error;
-							if (client->RingCall(channel, users, error))
-								ok++;
-							else
-								m_ring_error = error;
-							m_ring_done++;
-							for (int left = 0; left < delay / 100 && m_ring_done < count; left++)
+					std::string channel = Trimmed(m_ring_channel);
+					std::vector<std::string> users = SplitIds(m_ring_users);
+					int count = m_ring_count;
+					int delay = m_ring_delay;
+					if (channel.empty())
+						m_ring_error = "Need channel id";
+					else
+					{
+						m_ring_busy = true;
+						m_ring_done = 0;
+						m_ring_error.clear();
+						C_DiscordClient* client = m_store.Client();
+						C_Tracker* tracker = m_store.Tracker();
+						std::thread([this, client, tracker, channel, users, count, delay]() {
+							int ok = 0;
+							C_Gateway* gw = tracker->Gateway();
+							if (!gw->Running())
+								gw->Start();
+							if (!gw->WaitLive(10000))
+							{
+								m_ring_error = "Gateway not live, ring needs it for the call";
+								m_ring_done = count;
+								m_ring_busy = false;
+								return;
+							}
+							gw->SendVoice("", channel, false, false, false, false);
+							std::string vg, vc;
+							for (int i = 0; i < 50 && vc.empty(); i++)
+							{
 								std::this_thread::sleep_for(std::chrono::milliseconds(100));
-						}
-						if (m_ring_error.empty())
-							m_ring_error = "Rang " + FormatI32(ok);
-						m_ring_busy = false;
-					}).detach();
+								gw->SelfVoice(vg, vc);
+							}
+							if (vc != channel)
+							{
+								gw->SendVoice("", "", false, false, false, false);
+								m_ring_error = vc.empty() ? "Call join timed out" : "Call join failed";
+								m_ring_done = count;
+								m_ring_busy = false;
+								return;
+							}
+							for (int i = 0; i < count && m_ring_done < count; i++)
+							{
+								std::string error;
+								if (client->RingCall(channel, users, error))
+									ok++;
+								else
+									m_ring_error = error;
+								m_ring_done++;
+								for (int left = 0; left < delay / 100 && m_ring_done < count; left++)
+									std::this_thread::sleep_for(std::chrono::milliseconds(100));
+							}
+							gw->SendVoice("", "", false, false, false, false);
+							if (m_ring_error.empty())
+								m_ring_error = "Rang " + FormatI32(ok);
+							m_ring_busy = false;
+						}).detach();
+					}
 				}
 			}
-		}
 		if (!m_ring_error.empty())
 			ImGui::TextDisabled("%s", m_ring_error.c_str());
 		ImGui::EndChild();
@@ -3119,43 +3822,85 @@ namespace AvirA
 		ImGui::SliderInt("Groups", &m_gdm_count, 1, 20);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
-		if (m_gdm_busy)
-		{
-			ImGui::BeginDisabled();
-			ImGui::Button("Cooking...", ImVec2(160, 0));
-			ImGui::EndDisabled();
-			ImGui::SameLine();
-			ImGui::TextDisabled("%d / %d", m_gdm_done.load(), m_gdm_count);
-		}
+			if (m_gdm_busy)
+			{
+				ImGui::BeginDisabled();
+				ImGui::Button("Cooking...", ImVec2(160, 0));
+				ImGui::EndDisabled();
+				ImGui::SameLine();
+				ImGui::TextDisabled("%d / %d", m_gdm_done.load(), m_gdm_total.load());
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Stop##gdm"))
+					m_gdm_total = m_gdm_done.load();
+			}
 		else
 		{
 			if (ImGui::Button("Create group spam", ImVec2(160, 0)))
 			{
 				std::vector<std::string> users = SplitIds(m_gdm_users);
+				std::string me = m_store.MeId();
+				for (size_t i = users.size(); i > 0; i--)
+				{
+					if (users[i - 1] == me)
+						users.erase(users.begin() + (i - 1));
+				}
 				std::string text = m_gdm_text;
 				int count = m_gdm_count;
 				if (users.empty())
 					m_gdm_error = "Need user ids";
+				else if (users.size() > 9)
+					m_gdm_error = "Max 9 users per group (10 with you)";
 				else
 				{
 					m_gdm_busy = true;
 					m_gdm_done = 0;
+					m_gdm_total = count;
 					m_gdm_error.clear();
 					C_DiscordClient* client = m_store.Client();
 					std::thread([this, client, users, text, count]() {
 						std::vector<std::string> made;
-						for (int i = 0; i < count; i++)
+						int dup = 0;
+						auto seen_made = [&made](const std::string& id) {
+							for (size_t k = 0; k < made.size(); k++)
+							{
+								if (made[k] == id)
+									return true;
+							}
+							return false;
+						};
+						for (int i = 0; i < count && m_gdm_done.load() < m_gdm_total.load(); i++)
 						{
+							std::vector<std::string> set = users;
+							if (set.size() >= 2 && count > 1)
+							{
+								if (set.size() >= 4)
+								{
+									std::vector<std::string> mask;
+									for (size_t k = 0; k < set.size(); k++)
+									{
+										if (mask.empty() || (rand() % 100) < 85)
+											mask.push_back(set[k]);
+									}
+									set = mask;
+								}
+								else
+									set.erase(set.begin() + (i % set.size()));
+							}
 							std::string error;
 							std::string id;
-							if (client->CreateGroupDM(users, error, &id) && !id.empty())
+							if (client->CreateGroupDM(set, error, &id) && !id.empty())
 							{
-								made.push_back(id);
-								if (!Trimmed(text).empty())
+								if (!seen_made(id))
 								{
-									std::string send_error;
-									client->SendText(id, text, send_error);
+									made.push_back(id);
+									if (!Trimmed(text).empty())
+									{
+										std::string send_error;
+										client->SendText(id, text, send_error);
+									}
 								}
+								else
+									dup++;
 							}
 							else
 								m_gdm_error = error;
@@ -3168,7 +3913,7 @@ namespace AvirA
 								m_gdm_made.erase(m_gdm_made.begin(), m_gdm_made.begin() + (m_gdm_made.size() - 40));
 						}
 						if (m_gdm_error.empty())
-							m_gdm_error = "Made " + FormatI32((int)made.size());
+							m_gdm_error = "Made " + FormatI32((int)made.size()) + (dup ? " (" + FormatI32(dup) + " dup)" : "");
 						m_gdm_busy = false;
 					}).detach();
 				}
@@ -3395,6 +4140,924 @@ namespace AvirA
 		ImGui::EndChild();
 	}
 
+	void C_App::DrawSnipe()
+	{
+		ImGui::BeginChild("snipe_top", ImVec2(0, 118), true);
+		ImGui::Text("Snipe / live feed");
+		ImGui::TextDisabled("Gateway live feed: deleted, edited, ghost pings, mentions, watchdog. Needs gateway (start Tracker once).");
+		bool on = m_snipe_on;
+		if (ImGui::Checkbox("Enabled##snipeon", &on))
+		{
+			m_snipe_on = on;
+			m_store.Snipe()->SetOn(on);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_on = on;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		ImGui::PushItemWidth(-120);
+		bool hook_change = ImGui::InputTextWithHint("##snipehook", "Webhook url for alerts (empty = off)", m_snipe_hook, sizeof(m_snipe_hook));
+		ImGui::PopItemWidth();
+		if (hook_change)
+		{
+			m_store.Snipe()->SetHook(m_snipe_hook);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_hook = m_snipe_hook;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		bool del = m_snipe_deleted;
+		if (ImGui::Checkbox("Deleted##snpd", &del))
+		{
+			m_snipe_deleted = del;
+			m_store.Snipe()->SetLogDeleted(del);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_deleted = del;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		bool ed = m_snipe_edited;
+		if (ImGui::Checkbox("Edited##snpe", &ed))
+		{
+			m_snipe_edited = ed;
+			m_store.Snipe()->SetLogEdited(ed);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_edited = ed;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		bool gh = m_snipe_ghost;
+		if (ImGui::Checkbox("Ghost pings##snpg", &gh))
+		{
+			m_snipe_ghost = gh;
+			m_store.Snipe()->SetLogGhost(gh);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_ghost = gh;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		bool mn = m_snipe_mentions;
+		if (ImGui::Checkbox("Mentions of me##snpm", &mn))
+		{
+			m_snipe_mentions = mn;
+			m_store.Snipe()->SetLogMentions(mn);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_mentions = mn;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		bool wd = m_snipe_watchdog;
+		if (ImGui::Checkbox("Watchdog (roles/nick/timeout/ban/kick)##snpw", &wd))
+		{
+			m_snipe_watchdog = wd;
+			m_store.Snipe()->SetLogWatchdog(wd);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_watchdog = wd;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		bool jn = m_snipe_joins;
+		if (ImGui::Checkbox("Log joins##snpj", &jn))
+		{
+			m_snipe_joins = jn;
+			m_store.Snipe()->SetLogJoins(jn);
+			C_Store::S_SnipeCfg cfg = m_store.SnipeCfg();
+			cfg.m_joins = jn;
+			m_store.SetSnipeCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::EndChild();
+
+		ImGui::BeginChild("snipe_list_head", ImVec2(0, 40), true);
+		ImGui::Text("Events (%llu), cache %llu", (unsigned long long)m_store.Snipe()->Events().size(), (unsigned long long)m_store.Snipe()->CachedCount());
+		ImGui::SameLine();
+		const char* snipe_filters[] = { "All", "Deleted", "Edited", "Ghost", "Mention", "Watchdog", "Join" };
+		ImGui::PushItemWidth(120);
+		ImGui::Combo("##snipefilter", &m_snipe_filter, snipe_filters, 7);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Clear##snipeclear"))
+			m_store.Snipe()->ClearEvents();
+		ImGui::SameLine();
+		ImGui::TextDisabled("watch list = tracker users + me");
+		ImGui::EndChild();
+
+		ImGui::BeginChild("snipe_events", ImVec2(0, 0), true);
+		auto events = m_store.Snipe()->Events();
+		for (int i = (int)events.size() - 1; i >= 0; i--)
+		{
+			const S_SnipeEvent& ev = events[i];
+			if (m_snipe_filter == 1 && ev.m_kind != "deleted")
+				continue;
+			if (m_snipe_filter == 2 && ev.m_kind != "edited")
+				continue;
+			if (m_snipe_filter == 3 && ev.m_kind != "ghost")
+				continue;
+			if (m_snipe_filter == 4 && ev.m_kind != "mention")
+				continue;
+			if (m_snipe_filter == 5 && ev.m_kind != "watchdog")
+				continue;
+			if (m_snipe_filter == 6 && ev.m_kind != "join")
+				continue;
+			ImVec4 color = ImVec4(0.93f, 0.93f, 0.94f, 1.0f);
+			if (ev.m_kind == "ghost")
+				color = ImVec4(1.0f, 0.6f, 0.4f, 1.0f);
+			else if (ev.m_kind == "mention")
+				color = ImVec4(0.55f, 0.75f, 1.0f, 1.0f);
+			else if (ev.m_kind == "edited")
+				color = ImVec4(1.0f, 0.85f, 0.5f, 1.0f);
+			else if (ev.m_kind == "watchdog")
+				color = ImVec4(0.85f, 0.55f, 1.0f, 1.0f);
+			else if (ev.m_kind == "join")
+				color = ImVec4(0.6f, 0.9f, 0.6f, 1.0f);
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.55f, 1));
+			ImGui::Text("[%s]", TimeString(ev.m_stamp).c_str());
+			ImGui::PopStyleColor();
+			ImGui::SameLine();
+			ImGui::TextColored(color, "[%s]", ev.m_kind.c_str());
+			ImGui::TextWrapped("%s", Utf8Cut(ev.m_text, 500).c_str());
+			if (ev.m_kind == "deleted" || ev.m_kind == "edited")
+			{
+				ImGui::SameLine();
+				if (ImGui::SmallButton(("Copy##sn" + FormatI64(ev.m_stamp)).c_str()))
+					ImGui::SetClipboardText(ev.m_text.c_str());
+				ImGui::SameLine();
+				if (ImGui::SmallButton(("Resend##sn" + FormatI64(ev.m_stamp)).c_str()) && !m_snipe_busy && m_store.Logged())
+				{
+					S_SnipeMsg cached;
+					m_snipe_busy = true;
+					std::string chan = ev.m_channel;
+					C_DiscordClient* client = m_store.Client();
+					std::thread([this, client, chan, ev]() {
+						client->SendText(chan, ev.m_text, m_dump_status);
+						m_snipe_busy = false;
+					}).detach();
+				}
+			}
+			ImGui::Separator();
+		}
+		if (events.empty())
+			ImGui::TextDisabled("Nothing yet. Events appear when gateway is live.");
+		ImGui::EndChild();
+	}
+
+	void C_App::DrawVoice()
+	{
+		C_Gateway* gw = m_store.Tracker()->Gateway();
+		ImGui::BeginChild("voice_state", ImVec2(0, 190), true);
+		ImGui::Text("Voice");
+		ImGui::TextDisabled("Voice manager joins the channel via gateway and keeps it alive. Start Tracker once for gateway.");
+		ImGui::PushItemWidth(220);
+		ImGui::InputTextWithHint("##vpc", "Voice channel id", m_voip_channel, sizeof(m_voip_channel));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::Button(m_voip_on ? "Stop voice" : "Start voice", ImVec2(120, 0)))
+		{
+			C_Tracker* tracker = m_store.Tracker();
+			C_Gateway* gwv = tracker->Gateway();
+			m_voip_on = !m_voip_on;
+			if (m_voip_on)
+			{
+				m_voip_state = "starting...";
+				std::thread([this, tracker]() {
+					C_Gateway* gws = tracker->Gateway();
+					while (m_voip_on)
+					{
+						if (!gws->Running())
+							gws->Start();
+						if (!gws->WaitLive(8000))
+						{
+							m_voip_state = "gateway not live (start tracker)";
+							for (int left = 0; left < 50 && m_voip_on; left++)
+								std::this_thread::sleep_for(std::chrono::milliseconds(100));
+							continue;
+						}
+						std::string channel = Trimmed(m_voip_channel);
+						if (channel.empty())
+						{
+							m_voip_state = "set voice channel id";
+							for (int left = 0; left < 50 && m_voip_on; left++)
+								std::this_thread::sleep_for(std::chrono::milliseconds(100));
+							continue;
+						}
+						std::string vg, vc;
+						gws->SelfVoice(vg, vc);
+						if (vc != channel)
+						{
+							m_voip_state = "joining...";
+							gws->SendVoice("", channel, m_voip_mute, m_voip_deaf, m_voip_video, false);
+							for (int left = 0; left < 60 && m_voip_on; left++)
+							{
+								std::this_thread::sleep_for(std::chrono::milliseconds(100));
+								gws->SelfVoice(vg, vc);
+								if (vc == channel)
+									break;
+							}
+							m_voip_state = (vc == channel) ? "in voice (sitter)" : "join failed";
+						}
+						else
+							m_voip_state = "in voice (sitter)";
+						for (int left = 0; left < 100 && m_voip_on; left++)
+							std::this_thread::sleep_for(std::chrono::milliseconds(100));
+					}
+				}).detach();
+			}
+			else
+			{
+				gwv->SendVoice("", "", m_voip_mute, m_voip_deaf, m_voip_video, false);
+				m_voip_state = "stopped";
+			}
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("%s", m_voip_state.c_str());
+		std::string vg, vc;
+		gw->SelfVoice(vg, vc);
+		ImGui::TextDisabled("state: %s", vc.empty() ? "not in voice" : ("in " + vc).c_str());
+		bool deaf = m_voip_deaf;
+		if (ImGui::Checkbox("Fake deafen##vpd", &deaf))
+		{
+			m_voip_deaf = deaf;
+			if (m_voip_on && vc.empty() == false)
+				gw->SendVoice("", vc.empty() ? m_voip_channel : vc, m_voip_mute, deaf, m_voip_video, false);
+		}
+		ImGui::SameLine();
+		bool mute = m_voip_mute;
+		if (ImGui::Checkbox("Fake mute##vpm", &mute))
+		{
+			m_voip_mute = mute;
+			if (m_voip_on && vc.empty() == false)
+				gw->SendVoice("", vc.empty() ? m_voip_channel : vc, mute, m_voip_deaf, m_voip_video, false);
+		}
+		ImGui::SameLine();
+		bool video = m_voip_video;
+		if (ImGui::Checkbox("Fake video##vpv", &video))
+		{
+			m_voip_video = video;
+			if (m_voip_on && vc.empty() == false)
+				gw->SendVoice("", vc.empty() ? m_voip_channel : vc, m_voip_mute, m_voip_deaf, video, false);
+		}
+		ImGui::TextDisabled("sitter mode: manager re-joins the channel if it drops");
+		ImGui::EndChild();
+
+		ImGui::BeginChild("voice_sb", ImVec2(0, 240), true);
+		ImGui::Text("Soundboard spam");
+		auto& entries = m_store.Spammer()->Entries();
+		std::vector<const char*> guild_names;
+		guild_names.push_back("Pick server");
+		std::vector<std::string> guild_keep;
+		for (size_t i = 0; i < entries.size(); i++)
+			guild_keep.push_back(entries[i].m_guild.m_name);
+		for (size_t i = 0; i < guild_keep.size(); i++)
+			guild_names.push_back(guild_keep[i].c_str());
+		if (m_voip_guild_index >= (int)guild_names.size())
+			m_voip_guild_index = 0;
+		ImGui::PushItemWidth(180);
+		ImGui::Combo("##sbguild", &m_voip_guild_index, guild_names.data(), (int)guild_names.size());
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (m_sb_load_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::SmallButton("Loading...");
+			ImGui::EndDisabled();
+		}
+		else if (ImGui::SmallButton("Load sounds##sb"))
+		{
+			if (m_voip_guild_index > 0 && (size_t)(m_voip_guild_index - 1) < entries.size())
+			{
+				m_sb_load_busy = true;
+				std::string gid = entries[m_voip_guild_index - 1].m_guild.m_id;
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, gid]() {
+					std::vector<S_Sound> out;
+					client->FetchSounds(gid, out);
+					m_sb_sounds = out;
+					m_sb_load_busy = false;
+				}).detach();
+			}
+		}
+		ImGui::PushItemWidth(220);
+		ImGui::InputTextWithHint("##sbc", "Voice channel id", m_sb_channel, sizeof(m_sb_channel));
+		ImGui::PopItemWidth();
+		ImGui::SliderInt("Times##sbt", &m_sb_times, 1, 100);
+		ImGui::SliderInt("Delay ms##sbd", &m_sb_delay, 500, 10000);
+		ImGui::BeginChild("sb_sounds", ImVec2(0, 80), true);
+		for (size_t i = 0; i < m_sb_sounds.size(); i++)
+		{
+			std::string label = std::string(m_sb_sound_index == (int)i ? "[x] " : "[ ] ") + m_sb_sounds[i].m_name + "##sbs" + m_sb_sounds[i].m_id;
+			if (ImGui::SmallButton(label.c_str()))
+				m_sb_sound_index = (int)i;
+		}
+		if (m_sb_sounds.empty())
+			ImGui::TextDisabled("No sounds loaded.");
+		ImGui::EndChild();
+		if (m_sb_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::Button("Playing...", ImVec2(160, 0));
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			ImGui::TextDisabled("%d / %d", m_sb_done.load(), m_sb_total.load());
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Stop##sb"))
+				m_sb_total = m_sb_done.load();
+		}
+		else if (ImGui::Button("Start sound spam", ImVec2(160, 0)))
+		{
+			std::string chan = Trimmed(m_sb_channel);
+			std::string source_guild;
+			std::string sound_id;
+			if (m_voip_guild_index > 0 && (size_t)(m_voip_guild_index - 1) < entries.size())
+				source_guild = entries[m_voip_guild_index - 1].m_guild.m_id;
+			if (m_sb_sound_index >= 0 && (size_t)m_sb_sound_index < m_sb_sounds.size())
+				sound_id = m_sb_sounds[m_sb_sound_index].m_id;
+			int times = m_sb_times;
+			int delay = m_sb_delay;
+			if (chan.empty())
+				m_sb_error = "Need voice channel id";
+			else if (sound_id.empty())
+				m_sb_error = "Load sounds and pick one first";
+			else
+			{
+				m_sb_busy = true;
+				m_sb_done = 0;
+				m_sb_total = times;
+				m_sb_error.clear();
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, chan, sound_id, source_guild, times, delay]() {
+					int ok = 0;
+					for (int i = 0; i < times && m_sb_done.load() < m_sb_total.load(); i++)
+					{
+						std::string error;
+						if (client->PlaySoundboard(chan, sound_id, source_guild, error))
+							ok++;
+						else
+							m_sb_error = error;
+						m_sb_done++;
+						for (int left = 0; left < delay / 100 && m_sb_done.load() < m_sb_total.load(); left++)
+							std::this_thread::sleep_for(std::chrono::milliseconds(100));
+					}
+					if (m_sb_error.empty())
+						m_sb_error = "Played " + FormatI32(ok);
+					m_sb_busy = false;
+				}).detach();
+			}
+		}
+		if (!m_sb_error.empty())
+			ImGui::TextDisabled("%s", m_sb_error.c_str());
+		ImGui::EndChild();
+
+		ImGui::BeginChild("voice_tts", ImVec2(0, 240), true);
+		ImGui::Text("TTS");
+		ImGui::PushItemWidth(-1);
+		ImGui::InputTextMultiline("##ttstext", m_tts_text, sizeof(m_tts_text), ImVec2(-1, 44));
+		ImGui::PopItemWidth();
+		ImGui::PushItemWidth(200);
+		if (ImGui::Combo("##ttsvoice", &m_tts_voice, [](void* data, int idx) -> const char* {
+			auto* v = (std::vector<std::string>*)data;
+			return idx >= 0 && (size_t)idx < v->size() ? (*v)[idx].c_str() : "";
+		}, (void*)&m_tts_voices, (int)m_tts_voices.size()))
+			;
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(110);
+		ImGui::SliderInt("Rate##ttsr", &m_tts_rate, -10, 10);
+		ImGui::PopItemWidth();
+		ImGui::PushItemWidth(180);
+		ImGui::InputTextWithHint("##ttsguild", "Own guild id for soundboard", m_tts_guild, sizeof(m_tts_guild));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(140);
+		ImGui::InputTextWithHint("##ttsname", "Sound name", m_tts_name, sizeof(m_tts_name));
+		ImGui::PopItemWidth();
+		ImGui::PushItemWidth(180);
+		ImGui::InputTextWithHint("##ttschan", "Voice channel to play in", m_tts_channel, sizeof(m_tts_channel));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::Checkbox("Play after upload##ttsp", &m_tts_play);
+		ImGui::TextDisabled("max 5.2 sec, 512 KiB, wav accepted by upload, ogg is native");
+		if (m_tts_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::Button("Working...", ImVec2(160, 0));
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			C_Theme::Spinner("##ttsspin", 16, 2.5f);
+		}
+		else if (ImGui::Button("TTS -> soundboard", ImVec2(160, 0)))
+		{
+			std::string text = Trimmed(m_tts_text);
+			std::string guild = Trimmed(m_tts_guild);
+			std::string name = Trimmed(m_tts_name);
+			std::string chan = Trimmed(m_tts_channel);
+			int voice = m_tts_voice;
+			int rate = m_tts_rate;
+			bool play = m_tts_play;
+			if (text.empty())
+				m_tts_error = "Empty text";
+			else if (guild.empty())
+				m_tts_error = "Need own guild id (for upload)";
+			else
+			{
+				m_tts_busy = true;
+				m_tts_error.clear();
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, text, guild, name, chan, voice, rate, play]() {
+					char temp[MAX_PATH] = {};
+					GetTempPathA(MAX_PATH, temp);
+					std::string wav = std::string(temp) + "AvirA_sb.wav";
+					std::string err;
+					Sapi::WavInfo info;
+					if (!Sapi::ToWav(text, wav, voice, rate, err) || !Sapi::ReadWav(wav, info, err))
+					{
+						m_tts_error = "TTS: " + err;
+						std::remove(wav.c_str());
+						m_tts_busy = false;
+						return;
+					}
+					double dur = Sapi::Duration(info);
+					if (dur > 5.2)
+						m_tts_error = "Warning: " + FormatI64((i64)(dur * 10)) + "0ms too long for soundboard";
+					std::string bytes;
+					{
+						FILE* f = nullptr;
+						if (fopen_s(&f, wav.c_str(), "rb") == 0 && f)
+						{
+							std::fseek(f, 0, SEEK_END);
+							long sz = std::ftell(f);
+							std::fseek(f, 0, SEEK_SET);
+							bytes.resize((size_t)sz);
+							size_t got = std::fread(&bytes[0], 1, bytes.size(), f);
+							bytes.resize(got);
+							std::fclose(f);
+						}
+					}
+					std::string sid;
+					std::string up_err;
+					if (client->UploadSoundboard(guild, name.empty() ? "tts" + FormatU64(NowSeconds() % 1000) : name, "data:audio/wav;base64," + Base64Encode(bytes), sid, up_err))
+					{
+						m_tts_error = "Uploaded " + sid;
+						if (play && !chan.empty())
+						{
+							std::string perr;
+							client->PlaySoundboard(chan, sid, guild, perr);
+						}
+					}
+					else
+						m_tts_error = "Upload: " + up_err;
+					std::remove(wav.c_str());
+					m_tts_busy = false;
+				}).detach();
+			}
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Voice message -> channel", ImVec2(190, 0)))
+		{
+			std::string text = Trimmed(m_tts_text);
+			std::string chan = Trimmed(m_tts_channel);
+			int voice = m_tts_voice;
+			int rate = m_tts_rate;
+			if (text.empty() || chan.empty())
+				m_tts_error = "Need text and channel id";
+			else
+			{
+				m_tts_busy = true;
+				m_tts_error.clear();
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, text, chan, voice, rate]() {
+					char temp[MAX_PATH] = {};
+					GetTempPathA(MAX_PATH, temp);
+					std::string wav = std::string(temp) + "AvirA_vm.wav";
+					std::string err;
+					if (!Sapi::ToWav(text, wav, voice, rate, err))
+					{
+						m_tts_error = "TTS: " + err;
+						m_tts_busy = false;
+						return;
+					}
+					std::string verr, vid;
+					if (client->SendVoiceMessage(chan, wav, verr, &vid))
+						m_tts_error = "Voice message sent";
+					else
+						m_tts_error = "Send: " + verr;
+					std::remove(wav.c_str());
+					m_tts_busy = false;
+				}).detach();
+			}
+		}
+		if (!m_tts_error.empty())
+			ImGui::TextDisabled("%s", m_tts_error.c_str());
+		ImGui::EndChild();
+
+		ImGui::BeginChild("voice_roulette", ImVec2(0, 130), true);
+		ImGui::Text("Voice roulette");
+		ImGui::TextDisabled("Rings the channel until someone joins (any user voice state in the same channel).");
+		ImGui::PushItemWidth(220);
+		ImGui::InputTextWithHint("##vrc", "Channel id", m_vr_channel, sizeof(m_vr_channel));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(200);
+		ImGui::InputTextWithHint("##vru", "User ids, empty for all", m_vr_users, sizeof(m_vr_users));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (m_vr_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::Button("Ringing...", ImVec2(140, 0));
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Stop##vr"))
+				m_vr_stop = true;
+			ImGui::TextDisabled("%s", m_vr_status.c_str());
+		}
+		else if (ImGui::Button("Ring until answered", ImVec2(140, 0)))
+		{
+			std::string chan = Trimmed(m_vr_channel);
+			std::vector<std::string> users = SplitIds(m_vr_users);
+			if (chan.empty())
+				m_vr_status = "Need channel id";
+			else
+			{
+				m_vr_busy = true;
+				m_vr_stop = false;
+				m_vr_status = "starting...";
+				C_DiscordClient* client = m_store.Client();
+				C_Tracker* tracker = m_store.Tracker();
+				std::thread([this, client, tracker, chan, users]() {
+					C_Gateway* gw = tracker->Gateway();
+					if (!gw->Running())
+						gw->Start();
+					if (!gw->WaitLive(10000))
+					{
+						m_vr_status = "Gateway not live";
+						m_vr_busy = false;
+						return;
+					}
+					gw->SendVoice("", chan, false, false, false, false);
+					std::string vg, vc;
+					for (int i = 0; i < 50 && vc.empty(); i++)
+					{
+						std::this_thread::sleep_for(std::chrono::milliseconds(100));
+						gw->SelfVoice(vg, vc);
+					}
+					if (vc != chan)
+					{
+						gw->SendVoice("", "", false, false, false, false);
+						m_vr_status = "Call join failed";
+						m_vr_busy = false;
+						return;
+					}
+					int rings = 0;
+					while (!m_vr_stop.load())
+					{
+						std::string user, other_chan;
+						gw->OtherVoice(user, other_chan);
+						if (other_chan == chan)
+						{
+							m_vr_status = "Answered by " + user;
+							break;
+						}
+						std::string err;
+						client->RingCall(chan, users, err);
+						rings++;
+						m_vr_status = "Rings: " + FormatI32(rings);
+						for (int left = 0; left < 30 && !m_vr_stop.load(); left++)
+							std::this_thread::sleep_for(std::chrono::milliseconds(100));
+					}
+					gw->SendVoice("", "", false, false, false, false);
+					if (!m_vr_stop.load() && m_vr_status.find("Answered") == std::string::npos)
+						m_vr_status = "Stopped after " + FormatI32(rings) + " rings";
+					m_vr_busy = false;
+				}).detach();
+			}
+		}
+		ImGui::EndChild();
+	}
+
+	void C_App::DrawServer()
+	{
+		ImGui::BeginChild("server_dump", ImVec2(0, 190), true);
+		ImGui::Text("Server dump");
+		ImGui::TextDisabled("Full dump to txt: roles, channels, emojis, stickers, soundboard, members, channel messages with attachments.");
+		auto& entries = m_store.Spammer()->Entries();
+		std::vector<const char*> guild_names;
+		guild_names.push_back("Pick server");
+		std::vector<std::string> guild_keep;
+		for (size_t i = 0; i < entries.size(); i++)
+			guild_keep.push_back(entries[i].m_guild.m_name);
+		for (size_t i = 0; i < guild_keep.size(); i++)
+			guild_names.push_back(guild_keep[i].c_str());
+		if (m_dump_guild_index >= (int)guild_names.size())
+			m_dump_guild_index = 0;
+		ImGui::PushItemWidth(200);
+		ImGui::Combo("##dumpguild", &m_dump_guild_index, guild_names.data(), (int)guild_names.size());
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(160);
+		ImGui::SliderInt("Pages/channel", &m_dump_pages, 1, 50);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::TextDisabled("(100 messages per page)");
+		if (m_dump_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::Button("Dumping...", ImVec2(160, 0));
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", m_dump_status.c_str());
+		}
+		else if (ImGui::Button("Dump server", ImVec2(160, 0)))
+		{
+			if (m_dump_guild_index <= 0 || (size_t)(m_dump_guild_index - 1) >= entries.size())
+				m_dump_status = "Pick server first (load servers in Sender)";
+			else
+			{
+				std::string guild = entries[m_dump_guild_index - 1].m_guild.m_id;
+				int pages = m_dump_pages;
+				m_dump_busy = true;
+				m_dump_path.clear();
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, guild, pages]() {
+					char docs[MAX_PATH] = {};
+					std::string dir = ".";
+					if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs)))
+						dir = docs;
+					std::string path = dir + "\\AvirA_dump_" + guild + ".txt";
+					std::string out = "\xEF\xBB\xBF";
+					out += "AvirA server dump " + guild + "\nExported " + TimeString(NowSeconds()) + "\n\n";
+					auto set_status = [this](const std::string& s) { m_dump_status = s; };
+					set_status("roles...");
+					std::vector<S_Role> roles;
+					client->FetchRoles(guild, roles);
+					out += "--- ROLES (" + FormatU64(roles.size()) + ") ---\n";
+					for (size_t i = 0; i < roles.size(); i++)
+						out += roles[i].m_id + " " + roles[i].m_name + " color:" + FormatI32(roles[i].m_color) + (roles[i].m_managed ? " managed" : "") + "\n";
+					set_status("channels...");
+					std::vector<S_Channel> channels;
+					client->FetchChannels(guild, channels);
+					out += "\n--- CHANNELS (" + FormatU64(channels.size()) + ") ---\n";
+					for (size_t i = 0; i < channels.size(); i++)
+						out += channels[i].m_id + " [" + C_DiscordClient::KindLabel(channels[i].m_kind) + "] " + channels[i].m_name + "\n";
+					set_status("emojis...");
+					std::vector<S_GuildEmoji> emojis;
+					client->FetchGuildEmojis(guild, emojis);
+					out += "\n--- EMOJIS (" + FormatU64(emojis.size()) + ") ---\n";
+					for (size_t i = 0; i < emojis.size(); i++)
+						out += emojis[i].m_name + ":" + emojis[i].m_id + (emojis[i].m_animated ? " animated" : "") + "\n";
+					set_status("stickers...");
+					std::vector<S_Sticker> stickers;
+					client->FetchStickers(guild, stickers);
+					out += "\n--- STICKERS (" + FormatU64(stickers.size()) + ") ---\n";
+					for (size_t i = 0; i < stickers.size(); i++)
+						out += stickers[i].m_id + " " + stickers[i].m_name + "\n";
+					set_status("soundboard...");
+					std::vector<S_Sound> sounds;
+					client->FetchSounds(guild, sounds);
+					out += "\n--- SOUNDBOARD (" + FormatU64(sounds.size()) + ") ---\n";
+					for (size_t i = 0; i < sounds.size(); i++)
+						out += sounds[i].m_id + " " + sounds[i].m_name + "\n";
+					set_status("members...");
+					out += "\n--- MEMBERS ---\n";
+					std::string after;
+					for (int page = 0; page < 50; page++)
+					{
+						std::vector<S_GuildMember> members;
+						if (!client->FetchMembersPage(guild, after, members) || members.empty())
+							break;
+						for (size_t i = 0; i < members.size(); i++)
+							out += members[i].m_id + " " + (members[i].m_nick.empty() ? "-" : members[i].m_nick) + (members[i].m_bot ? " [bot]" : "") + " roles: " + (members[i].m_roles.empty() ? "-" : members[i].m_roles.size() > 0 ? FormatU64(members[i].m_roles.size()) : "-") + "\n";
+						after = members[members.size() - 1].m_id;
+						if (members.size() < 100)
+							break;
+						std::this_thread::sleep_for(std::chrono::milliseconds(300));
+					}
+					for (size_t c = 0; c < channels.size(); c++)
+					{
+						if (channels[c].m_kind != 0 && channels[c].m_kind != 5)
+							continue;
+						set_status("messages " + channels[c].m_name + " (" + FormatI32((int)(c + 1)) + "/" + FormatI32((int)channels.size()) + ")");
+						out += "\n--- MESSAGES #" + channels[c].m_name + " (" + channels[c].m_id + ") ---\n";
+						std::string before;
+						for (int page = 0; page < pages; page++)
+						{
+							std::vector<C_Json> msgs;
+							if (!client->FetchMessages(channels[c].m_id, 100, before, msgs) || msgs.empty())
+								break;
+							for (int i = (int)msgs.size() - 1; i >= 0; i--)
+							{
+								const C_Json& msg = msgs[i];
+								const C_Json* author = msg.Find("author");
+								std::string name = author ? AuthorName(*author) : "user";
+								u64 stamp = C_DiscordClient::SnowflakeTime(msg.GetText("id"));
+								out += "[" + TimeString(stamp) + "] " + name + ": " + ShortEmojiMarks(msg.GetText("content")) + "\n";
+								const C_Json* atts = msg.Find("attachments");
+								if (atts && atts->m_type == E_JsonType::List)
+								{
+									for (size_t k = 0; k < atts->Size(); k++)
+										out += "    [file] " + atts->At(k).GetText("url") + "\n";
+								}
+								const C_Json* embeds = msg.Find("embeds");
+								if (embeds && embeds->m_type == E_JsonType::List && embeds->Size() > 0)
+									out += "    [embeds: " + FormatU64(embeds->Size()) + "]\n";
+								const C_Json* ref = msg.Find("message_reference");
+								if (ref)
+									out += "    [forward/reply to " + ref->GetText("message_id") + "]\n";
+							}
+							before = msgs[0].GetText("id");
+							if (msgs.size() < 100)
+								break;
+							std::this_thread::sleep_for(std::chrono::milliseconds(300));
+						}
+					}
+					FILE* file = nullptr;
+					if (fopen_s(&file, path.c_str(), "wb") == 0 && file)
+					{
+						std::fwrite(out.data(), 1, out.size(), file);
+						std::fclose(file);
+						m_dump_path = path;
+						m_dump_status = "Saved " + FormatU64(roles.size()) + " roles, " + FormatU64(channels.size()) + " channels";
+					}
+					else
+						m_dump_status = "Save failed";
+					m_dump_busy = false;
+				}).detach();
+			}
+		}
+		if (!m_dump_path.empty())
+		{
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", m_dump_path.c_str());
+		}
+		ImGui::EndChild();
+
+		ImGui::BeginChild("server_clone", ImVec2(0, 170), true);
+		ImGui::Text("Guild clone");
+		ImGui::TextDisabled("Copy roles, category/channel layout and emojis from source server into target guild (your own server, needs perms).");
+		ImGui::PushItemWidth(200);
+		ImGui::Combo("##clonesrc", &m_clone_source_index, guild_names.data(), (int)guild_names.size());
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(200);
+		ImGui::InputTextWithHint("##clonetarget", "Target guild id (own server)", m_clone_target, sizeof(m_clone_target));
+		ImGui::PopItemWidth();
+		ImGui::Checkbox("Roles##cloner", &m_clone_roles);
+		ImGui::SameLine();
+		ImGui::Checkbox("Channels##clonec", &m_clone_channels);
+		ImGui::SameLine();
+		ImGui::Checkbox("Emojis##clonee", &m_clone_emojis);
+		if (m_clone_busy)
+		{
+			ImGui::BeginDisabled();
+			ImGui::Button("Cloning...", ImVec2(160, 0));
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", m_clone_status.c_str());
+		}
+		else if (ImGui::Button("Clone into target", ImVec2(160, 0)))
+		{
+			if (m_clone_source_index <= 0 || (size_t)(m_clone_source_index - 1) >= entries.size() || Trimmed(m_clone_target).empty())
+				m_clone_status = "Pick source server and enter target guild id";
+			else
+			{
+				std::string source = entries[m_clone_source_index - 1].m_guild.m_id;
+				std::string target = Trimmed(m_clone_target);
+				bool do_roles = m_clone_roles;
+				bool do_channels = m_clone_channels;
+				bool do_emojis = m_clone_emojis;
+				m_clone_busy = true;
+				m_clone_status.clear();
+				C_DiscordClient* client = m_store.Client();
+				std::thread([this, client, source, target, do_roles, do_channels, do_emojis]() {
+					int made_roles = 0;
+					int made_channels = 0;
+					int made_emojis = 0;
+					std::unordered_map<std::string, std::string> parent_map;
+					if (do_roles)
+					{
+						std::vector<S_Role> roles;
+						client->FetchRoles(source, roles);
+						for (size_t i = 0; i < roles.size(); i++)
+						{
+							if (roles[i].m_managed || roles[i].m_name == "@everyone")
+								continue;
+							std::string id, err;
+							if (client->CreateRole(target, roles[i].m_name, roles[i].m_color, id, err))
+								made_roles++;
+							std::this_thread::sleep_for(std::chrono::milliseconds(250));
+						}
+						m_clone_status = "Roles " + FormatI32(made_roles);
+					}
+					if (do_channels)
+					{
+						std::vector<S_Channel> channels;
+						client->FetchChannels(source, channels);
+						for (size_t i = 0; i < channels.size(); i++)
+						{
+							if (channels[i].m_kind == 4)
+							{
+								std::string id, err;
+								if (client->CreateGuildChannel(target, channels[i].m_name, 4, "", id, err))
+									parent_map[channels[i].m_id] = id;
+								std::this_thread::sleep_for(std::chrono::milliseconds(250));
+							}
+						}
+						for (size_t i = 0; i < channels.size(); i++)
+						{
+							if (channels[i].m_kind == 0 || channels[i].m_kind == 2)
+							{
+								std::string parent;
+								auto found = parent_map.find(channels[i].m_guild);
+								(void)found;
+								std::string id, err;
+								if (client->CreateGuildChannel(target, channels[i].m_name, channels[i].m_kind, "", id, err))
+									made_channels++;
+								std::this_thread::sleep_for(std::chrono::milliseconds(250));
+							}
+						}
+						m_clone_status = "Roles " + FormatI32(made_roles) + ", channels " + FormatI32(made_channels);
+					}
+					if (do_emojis)
+					{
+						std::vector<S_GuildEmoji> emojis;
+						client->FetchGuildEmojis(source, emojis);
+						for (size_t i = 0; i < emojis.size() && i < 20; i++)
+						{
+							std::string url = "https://cdn.discordapp.com/emojis/" + emojis[i].m_id + (emojis[i].m_animated ? ".gif" : ".png") + "?size=128";
+							std::string bytes, mime;
+							if (client->Http()->GetFull(url, bytes, mime) && !bytes.empty())
+							{
+								std::string id, err;
+								if (client->CreateEmoji(target, emojis[i].m_name, "data:" + (mime.empty() ? "image/png" : mime) + ";base64," + Base64Encode(bytes), id, err))
+									made_emojis++;
+							}
+							std::this_thread::sleep_for(std::chrono::milliseconds(400));
+						}
+						m_clone_status = "Roles " + FormatI32(made_roles) + ", channels " + FormatI32(made_channels) + ", emojis " + FormatI32(made_emojis);
+					}
+					if (!do_roles && !do_channels && !do_emojis)
+						m_clone_status = "Nothing selected";
+					m_clone_busy = false;
+				}).detach();
+			}
+		}
+		if (!m_clone_status.empty())
+			ImGui::TextDisabled("%s", m_clone_status.c_str());
+		ImGui::EndChild();
+	}
+
+	void C_App::StartStatusRotator()
+	{
+		std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+		C_DiscordClient* client = m_store.Client();
+		std::thread([this, alive, client]() {
+			while (m_rot_status_on && *alive)
+			{
+				std::vector<std::string> items = SplitRotLines(m_rot_status);
+				if (!items.empty())
+				{
+					m_rot_status_index = (m_rot_status_index + 1) % (int)items.size();
+					C_Json st = C_Json::MakeDict();
+					st.Set("text", items[m_rot_status_index]);
+					C_Json body = C_Json::MakeDict();
+					body.Set("custom_status", st);
+					std::string err;
+					client->PatchSettings(body.Dump(), err);
+				}
+				for (int left = 0; left < m_rot_status_int && m_rot_status_on && *alive; left++)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+			}
+		}).detach();
+	}
+
+	void C_App::StartActivityRotator()
+	{
+		std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+		C_Tracker* tracker = m_store.Tracker();
+		std::thread([this, alive, tracker]() {
+			C_Gateway* gw = tracker->Gateway();
+			if (!gw->Running())
+				gw->Start();
+			gw->WaitLive(10000);
+			while (m_rot_act_on && *alive)
+			{
+				std::vector<std::string> items = SplitRotLines(m_rot_act);
+				if (!items.empty())
+				{
+					m_rot_act_index = (m_rot_act_index + 1) % (int)items.size();
+					gw->SendPresence(m_rot_act_type, items[m_rot_act_index]);
+				}
+				for (int left = 0; left < m_rot_act_int && m_rot_act_on && *alive; left++)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+			}
+			gw->SendPresence(0, "");
+		}).detach();
+	}
+
 	void C_App::DrawSettings()
 	{
 		ImGui::BeginChild("settings", ImVec2(0, 330), true);
@@ -3463,6 +5126,137 @@ namespace AvirA
 		if (accounts.empty())
 			ImGui::TextDisabled("No saved accounts yet, login first.");
 		ImGui::Separator();
+		ImGui::Text("LLM usage");
+		{
+			C_Llm::S_Usage u = m_store.Responder()->Llm().Usage();
+			ImGui::TextDisabled("session: %llu requests, %llu ok, %llu failed, %llu chars out | today: %llu ok, %llu failed", (unsigned long long)u.m_req, (unsigned long long)u.m_ok, (unsigned long long)u.m_err, (unsigned long long)u.m_chars, (unsigned long long)u.m_day_ok, (unsigned long long)u.m_day_err);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Reset##usage"))
+				m_store.Responder()->Llm().UsageReset();
+		}
+		ImGui::Separator();
+		ImGui::Text("Profile rotator");
+		ImGui::TextDisabled("Custom status and activity rotation via user endpoints and gateway. One entry per line.");
+		ImGui::PushItemWidth(-1);
+		ImGui::InputTextMultiline("##rotstatus", m_rot_status, sizeof(m_rot_status), ImVec2(-1, 40));
+		ImGui::PopItemWidth();
+		ImGui::PushItemWidth(120);
+		ImGui::SliderInt("Status sec##rot", &m_rot_status_int, 5, 3600);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::Checkbox("Rotate status##rot", &m_rot_status_on))
+		{
+			if (m_rot_status_on)
+				StartStatusRotator();
+			C_Store::S_RotCfg cfg = m_store.RotCfg();
+			cfg.m_status = m_rot_status;
+			cfg.m_status_int = m_rot_status_int;
+			cfg.m_status_on = m_rot_status_on;
+			m_store.SetRotCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("one custom status per line");
+		ImGui::PushItemWidth(-1);
+		ImGui::InputTextMultiline("##rotact", m_rot_act, sizeof(m_rot_act), ImVec2(-1, 36));
+		ImGui::PopItemWidth();
+		ImGui::PushItemWidth(120);
+		ImGui::SliderInt("Activity sec##rota", &m_rot_act_int, 5, 3600);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		const char* rot_types[] = { "Playing", "Listening", "Watching", "Streaming" };
+		ImGui::PushItemWidth(110);
+		ImGui::Combo("##rotacttype", &m_rot_act_type, rot_types, 4);
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::Checkbox("Rotate activity##rota", &m_rot_act_on))
+		{
+			if (m_rot_act_on)
+				StartActivityRotator();
+			C_Store::S_RotCfg cfg = m_store.RotCfg();
+			cfg.m_act = m_rot_act;
+			cfg.m_act_type = m_rot_act_type;
+			cfg.m_act_int = m_rot_act_int;
+			cfg.m_act_on = m_rot_act_on;
+			m_store.SetRotCfg(cfg);
+			m_store_dirty = true;
+		}
+		ImGui::PushItemWidth(240);
+		ImGui::InputTextWithHint("##rotbio", "Bio", m_rot_bio, sizeof(m_rot_bio));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		ImGui::PushItemWidth(140);
+		ImGui::InputTextWithHint("##rotpron", "Pronouns", m_rot_pron, sizeof(m_rot_pron));
+		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Apply bio##rotb") && m_store.Logged())
+		{
+			m_rot_error.clear();
+			C_DiscordClient* client = m_store.Client();
+			std::string bio = m_rot_bio;
+			std::string pron = m_rot_pron;
+			std::thread([this, client, bio, pron]() {
+				std::string err;
+				if (client->PatchProfile(bio, pron, err))
+					m_rot_error = "Profile updated";
+				else
+					m_rot_error = err;
+			}).detach();
+		}
+		if (!m_rot_error.empty())
+			ImGui::TextDisabled("%s", m_rot_error.c_str());
+		ImGui::Separator();
+		ImGui::Text("Config backup");
+		ImGui::TextDisabled("Export the whole config to a file or import it back (import needs an app restart).");
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Export config##cfg") && !m_cfg_busy)
+		{
+			char dest[MAX_PATH] = {};
+			OPENFILENAMEA d = {};
+			d.lStructSize = sizeof(d);
+			d.lpstrFile = dest;
+			d.nMaxFile = MAX_PATH;
+			d.lpstrFilter = "Cfg\\0*.cfg\\0All\\0*.*\\0";
+			d.nFilterIndex = 1;
+			d.Flags = OFN_OVERWRITEPROMPT;
+			if (GetSaveFileNameA(&d))
+			{
+				m_cfg_busy = true;
+				std::string from = m_store.ConfigPath();
+				std::string to = dest;
+				std::thread([this, from, to]() {
+					CopyFileA(from.c_str(), to.c_str(), FALSE);
+					m_cfg_status = "Exported to " + to;
+					m_cfg_busy = false;
+				}).detach();
+			}
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Import config##cfg") && !m_cfg_busy)
+		{
+			char src[MAX_PATH] = {};
+			OPENFILENAMEA d = {};
+			d.lStructSize = sizeof(d);
+			d.lpstrFile = src;
+			d.nMaxFile = MAX_PATH;
+			d.lpstrFilter = "Cfg\\0*.cfg\\0All\\0*.*\\0";
+			d.nFilterIndex = 1;
+			d.Flags = OFN_FILEMUSTEXIST;
+			if (GetOpenFileNameA(&d))
+			{
+				m_cfg_busy = true;
+				std::string from = src;
+				std::string to = m_store.ConfigPath();
+				std::thread([this, from, to]() {
+					CopyFileA(from.c_str(), to.c_str(), FALSE);
+					m_cfg_status = "Imported " + from + " - restart the app to apply";
+					m_cfg_busy = false;
+				}).detach();
+			}
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("%s", m_cfg_status.c_str());
+		ImGui::Separator();
 		ImGui::TextDisabled("Config: %s", m_store.ConfigPath().c_str());
 		if (ImGui::SmallButton("Forget all accounts and logout"))
 		{
@@ -3488,8 +5282,8 @@ namespace AvirA
 		ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
 		ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
 		DrawTopBar();
-		const char* tabs[] = { "Tracker", "Sender", "Cleaner", "Automatic", "Typing", "WebHooks", "Checker", "Raid", "Settings" };
-		for (int i = 0; i < 9; i++)
+		const char* tabs[] = { "Tracker", "Snipe", "Sender", "Cleaner", "Automatic", "Typing", "WebHooks", "Checker", "Raid", "Voice", "Server", "Settings" };
+		for (int i = 0; i < 12; i++)
 		{
 			if (i)
 				ImGui::SameLine();
@@ -3500,19 +5294,25 @@ namespace AvirA
 		if (m_tab == 0)
 			DrawTracker();
 		else if (m_tab == 1)
-			DrawSender();
+			DrawSnipe();
 		else if (m_tab == 2)
-			DrawCleaner();
+			DrawSender();
 		else if (m_tab == 3)
-			DrawAutomatic();
+			DrawCleaner();
 		else if (m_tab == 4)
-			DrawTyping();
+			DrawAutomatic();
 		else if (m_tab == 5)
-			DrawWebhooks();
+			DrawTyping();
 		else if (m_tab == 6)
-			DrawChecker();
+			DrawWebhooks();
 		else if (m_tab == 7)
+			DrawChecker();
+		else if (m_tab == 8)
 			DrawRaid();
+		else if (m_tab == 9)
+			DrawVoice();
+		else if (m_tab == 10)
+			DrawServer();
 		else
 			DrawSettings();
 		ImGui::End();

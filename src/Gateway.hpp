@@ -18,14 +18,19 @@ namespace AvirA
 	public:
 		using PresenceFn = std::function<void(const std::string&, const std::string&, const std::vector<S_Activity>&)>;
 		using ChunkFn = std::function<void(const std::string&, const std::vector<std::string>&, const std::vector<S_ChunkPresence>&)>;
+		using EventFn = std::function<void(const std::string&, const C_Json&)>;
 
 		void SetToken(const std::string& token);
 		void SetPresence(const PresenceFn& callback);
 		void SetChunk(const ChunkFn& callback);
+		void SetEvent(const EventFn& callback);
 		void RequestMembers(const std::string& guild, const std::string& user);
 		bool SendRaw(const std::string& text);
-		bool SendVoice(const std::string& guild, const std::string& channel, bool mute, bool deaf, bool corrupt);
+		bool SendVoice(const std::string& guild, const std::string& channel, bool mute, bool deaf, bool video, bool corrupt);
+		bool SendPresence(int type, const std::string& name);
 		bool SelfVoice(std::string& guild, std::string& channel);
+		bool OtherVoice(std::string& user, std::string& channel) const;
+		std::string SelfId() const;
 		void Start();
 		void Stop();
 		bool Running() const;
@@ -35,13 +40,17 @@ namespace AvirA
 	private:
 		void Worker();
 		void SetState(const std::string& value);
+		void Dispatch(const std::string& kind, const C_Json& data);
 
 		std::string m_token;
 		std::string m_self;
 		std::string m_self_guild;
 		std::string m_self_channel;
+		std::string m_other_user;
+		std::string m_other_channel;
 		PresenceFn m_presence;
 		ChunkFn m_chunk;
+		EventFn m_event;
 		std::thread m_thread;
 		std::atomic<bool> m_running = false;
 		mutable std::mutex m_lock;

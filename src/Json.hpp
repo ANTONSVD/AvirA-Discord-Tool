@@ -48,6 +48,7 @@ namespace AvirA
 		void Set(const std::string& key, const char* value);
 		void Set(const std::string& key, i64 value);
 		void Set(const std::string& key, int value);
+		void Set(const std::string& key, double value);
 		void Set(const std::string& key, bool value);
 		void Push(const C_Json& value);
 		void Push(const std::string& value);

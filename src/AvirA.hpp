@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <algorithm>
+#include <unordered_set>
 
 #define AVIRA_DISCORD_NAME "AvirA Discord Tool"
 #define AVIRA_DISCORD_VERSION "1.0.0"
@@ -94,6 +95,28 @@ namespace AvirA
 		char buffer[32];
 		snprintf(buffer, sizeof(buffer), "%02d.%02d %02d:%02d:%02d", parts.tm_mday, parts.tm_mon + 1, parts.tm_hour, parts.tm_min, parts.tm_sec);
 		return buffer;
+	}
+
+	inline std::string Base64Encode(const std::string& raw)
+	{
+		static const char* digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		std::string out;
+		out.reserve(((raw.size() + 2) / 3) * 4);
+		size_t i = 0;
+		while (i < raw.size())
+		{
+			unsigned a = (unsigned char)raw[i++];
+			bool has_b = i < raw.size();
+			unsigned b = has_b ? (unsigned char)raw[i++] : 0;
+			bool has_c = i < raw.size();
+			unsigned c = has_c ? (unsigned char)raw[i++] : 0;
+			unsigned n = (a << 16) | (b << 8) | c;
+			out.push_back(digits[(n >> 18) & 63]);
+			out.push_back(digits[(n >> 12) & 63]);
+			out.push_back(has_b ? digits[(n >> 6) & 63] : '=');
+			out.push_back(has_c ? digits[n & 63] : '=');
+		}
+		return out;
 	}
 
 	class C_Log

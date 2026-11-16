@@ -4,6 +4,30 @@
 
 namespace AvirA
 {
+	struct S_HttpSession
+	{
+		std::mutex m_lock;
+		HINTERNET m_session = nullptr;
+		HINTERNET m_connect = nullptr;
+		std::string m_connect_key;
+	};
+
+	static HINTERNET GlobalWinSession()
+	{
+		static HINTERNET session = WinHttpOpen(L"AvirA-Discord-Tool/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+		return session;
+	}
+
+	C_Http::C_Http()
+	{
+		m_state = std::make_shared<S_HttpSession>();
+	}
+
+	C_Http::~C_Http()
+	{
+		m_state.reset();
+	}
+
 	void C_Http::SetToken(const std::string& token)
 	{
 		m_token = Trimmed(token);
@@ -18,6 +42,11 @@ namespace AvirA
 	void C_Http::SetBase(const std::string& base)
 	{
 		m_base = base;
+	}
+
+	void C_Http::SetRecvTimeout(int ms)
+	{
+		m_recv_timeout = ms > 5000 ? ms : 5000;
 	}
 
 	void C_Http::ClearToken()
@@ -47,8 +76,10 @@ namespace AvirA
 			return "video/quicktime";
 		if (ext == ".webm")
 			return "video/webm";
-		if (ext == ".mp3")
-			return "audio/mpeg";
+			if (ext == ".mp3")
+				return "audio/mpeg";
+			if (ext == ".wav")
+				return "audio/wav";
 		if (ext == ".ogg")
 			return "audio/ogg";
 		if (ext == ".txt")
@@ -102,6 +133,11 @@ namespace AvirA
 		return Request("GET", m_base + path, "", "", {});
 	}
 
+	S_HttpResult C_Http::GetHeaders(const std::string& url, const std::vector<std::string>& headers)
+	{
+		return RequestEx("GET", url, "", "", {}, headers);
+	}
+
 	S_HttpResult C_Http::Delete(const std::string& path)
 	{
 		return Request("DELETE", m_base + path, "", "", {});
@@ -130,6 +166,11 @@ namespace AvirA
 	S_HttpResult C_Http::PostJsonFull(const std::string& url, const std::string& json)
 	{
 		return Request("POST", url, json, "application/json", {});
+	}
+
+	S_HttpResult C_Http::PostJsonHeaders(const std::string& url, const std::string& json, const std::vector<std::string>& headers)
+	{
+		return RequestEx("POST", url, json, "application/json", {}, headers);
 	}
 
 	S_HttpResult C_Http::PatchJson(const std::string& path, const std::string& json)
@@ -174,6 +215,16 @@ namespace AvirA
 
 	S_HttpResult C_Http::Request(const std::string& method, const std::string& url, const std::string& body, const std::string& content, const std::vector<S_UploadFile>& files, std::string* out_mime)
 	{
+		return RequestEx(method, url, body, content, files, {}, out_mime);
+	}
+
+	S_HttpResult C_Http::PostJsonStream(const std::string& url, const std::string& json, const std::vector<std::string>& headers, const std::function<void(const std::string&)>& on_chunk)
+	{
+		return RequestEx("POST", url, json, "application/json", {}, headers, nullptr, &on_chunk);
+	}
+
+	S_HttpResult C_Http::RequestEx(const std::string& method, const std::string& url, const std::string& body, const std::string& content, const std::vector<S_UploadFile>& files, const std::vector<std::string>& extra, std::string* out_mime, const std::function<void(const std::string&)>* on_chunk)
+	{
 		S_HttpResult out;
 		std::wstring wide(url.begin(), url.end());
 		std::wstring wmethod(method.begin(), method.end());
@@ -190,17 +241,28 @@ namespace AvirA
 			out.m_error = "Bad url";
 			return out;
 		}
-		HINTERNET session = WinHttpOpen(L"AvirA-Discord-Tool/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
-		if (!session)
+		std::string host_narrow;
+		for (size_t i = 0; host[i] != L'\0' && i < 255; i++)
+			host_narrow.push_back((char)host[i]);
+		std::string connect_key = host_narrow + "|" + FormatI32((i32)parts.nPort) + "|" + (parts.nScheme == INTERNET_SCHEME_HTTPS ? "s" : "p");
+		HINTERNET connect = nullptr;
 		{
-			out.m_error = "No session";
-			return out;
+			std::lock_guard<std::mutex> guard(m_state->m_lock);
+			m_state->m_session = GlobalWinSession();
+			if (!m_state->m_session)
+			{
+				out.m_error = "No session";
+				return out;
+			}
+			if (m_state->m_connect_key != connect_key || !m_state->m_connect)
+			{
+				m_state->m_connect = WinHttpConnect(m_state->m_session, host, parts.nPort, 0);
+				m_state->m_connect_key = connect_key;
+			}
+			connect = m_state->m_connect;
 		}
-		WinHttpSetTimeouts(session, 15000, 15000, 60000, 120000);
-		HINTERNET connect = WinHttpConnect(session, host, parts.nPort, 0);
 		if (!connect)
 		{
-			WinHttpCloseHandle(session);
 			out.m_error = "No connect";
 			return out;
 		}
@@ -210,11 +272,10 @@ namespace AvirA
 		HINTERNET request = WinHttpOpenRequest(connect, wmethod.c_str(), path, nullptr, nullptr, nullptr, flags);
 		if (!request)
 		{
-			WinHttpCloseHandle(connect);
-			WinHttpCloseHandle(session);
 			out.m_error = "No request";
 			return out;
 		}
+		WinHttpSetTimeouts(request, 15000, 15000, 60000, m_recv_timeout);
 		std::wstring headers = L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36\r\n";
 		headers += L"Accept-Language: en-US,en;q=0.9\r\n";
 		headers += L"Origin: https://discord.com\r\n";
@@ -235,6 +296,11 @@ namespace AvirA
 			std::string title = "X-Title: " + m_title + "\r\n";
 			headers += std::wstring(title.begin(), title.end());
 		}
+		for (size_t i = 0; i < extra.size(); i++)
+		{
+			std::string line = extra[i] + "\r\n";
+			headers += std::wstring(line.begin(), line.end());
+		}
 		if (!content.empty())
 		{
 			std::string line = "Content-Type: " + content + "\r\n";
@@ -250,16 +316,12 @@ namespace AvirA
 		{
 			out.m_error = "Send failed";
 			WinHttpCloseHandle(request);
-			WinHttpCloseHandle(connect);
-			WinHttpCloseHandle(session);
 			return out;
 		}
 		if (!WinHttpReceiveResponse(request, nullptr))
 		{
 			out.m_error = "No response";
 			WinHttpCloseHandle(request);
-			WinHttpCloseHandle(connect);
-			WinHttpCloseHandle(session);
 			return out;
 		}
 		DWORD status = 0;
@@ -298,6 +360,8 @@ namespace AvirA
 				break;
 			part.resize(got);
 			collected += part;
+			if (on_chunk)
+				(*on_chunk)(part);
 			chunk++;
 			if (chunk > 20000)
 				break;
@@ -307,8 +371,6 @@ namespace AvirA
 		if (!out.m_ok && out.m_body.empty())
 			out.m_error = "HTTP " + FormatI32(out.m_status);
 		WinHttpCloseHandle(request);
-		WinHttpCloseHandle(connect);
-		WinHttpCloseHandle(session);
 		return out;
 	}
 }
