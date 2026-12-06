@@ -341,17 +341,28 @@ namespace AvirA
 			}
 			text += "rsp_keywords=" + list + "\n";
 		}
-		{
-			std::string watch;
-			auto channels = m_responder.WatchedChannels();
-			for (size_t i = 0; i < channels.size(); i++)
 			{
-				if (i)
-					watch += ",";
-				watch += channels[i].m_id;
+				std::string watch;
+				auto channels = m_responder.WatchedChannels();
+				for (size_t i = 0; i < channels.size(); i++)
+				{
+					if (i)
+						watch += ",";
+					watch += channels[i].m_id;
+				}
+				text += "rsp_watch=" + watch + "\n";
 			}
-			text += "rsp_watch=" + watch + "\n";
-		}
+			{
+				std::string watch;
+				auto ids = m_responder.DmWatchList();
+				for (size_t i = 0; i < ids.size(); i++)
+				{
+					if (i)
+						watch += ",";
+					watch += ids[i];
+				}
+				text += "rsp_dmwatch=" + watch + "\n";
+			}
 		text += "rsp_reply_as=";
 		for (size_t i = 0; i < m_rsp_accounts.size(); i++)
 		{
@@ -457,6 +468,7 @@ namespace AvirA
 		std::vector<std::string> watched;
 		std::vector<std::string> auto_watch;
 		std::vector<std::string> rsp_watch;
+		std::vector<std::string> rsp_dmwatch;
 		std::unordered_map<std::string, std::vector<S_AvatarHist>> avh_pending;
 		std::unordered_map<std::string, std::vector<S_AvatarHist>> bnh_pending;
 		while (at < text.size())
@@ -929,6 +941,21 @@ namespace AvirA
 					p = comma + 1;
 				}
 			}
+			if (line.rfind("rsp_dmwatch=", 0) == 0)
+			{
+				std::string list = line.substr(12);
+				size_t p = 0;
+				while (p < list.size())
+				{
+					size_t comma = list.find(',', p);
+					std::string id = Trimmed(list.substr(p, comma == std::string::npos ? std::string::npos : comma - p));
+					if (!id.empty())
+						rsp_dmwatch.push_back(id);
+					if (comma == std::string::npos)
+						break;
+					p = comma + 1;
+				}
+			}
 			if (line.rfind("rsp_reply_as=", 0) == 0)
 			{
 				std::string list = line.substr(13);
@@ -1139,6 +1166,8 @@ namespace AvirA
 			m_auto.SetWatch(auto_watch[i], true);
 		for (size_t i = 0; i < rsp_watch.size(); i++)
 			m_responder.SetWatch(rsp_watch[i], true);
+		for (size_t i = 0; i < rsp_dmwatch.size(); i++)
+			m_responder.SetDmWatch(rsp_dmwatch[i], true);
 		for (size_t i = 0; i < watched.size(); i++)
 			m_tracker.Restore(watched[i]);
 		for (auto& pair : avh_pending)

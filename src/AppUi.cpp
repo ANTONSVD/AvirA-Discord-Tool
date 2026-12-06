@@ -2146,7 +2146,7 @@ namespace AvirA
 				value = rsp->Loose();
 				if (Ui::ToggleRow("trig_loose", "Context scan", "Also answer plain messages aimed at you", &value)) { rsp->SetLoose(value); m_store_dirty = true; }
 				value = rsp->DmOn();
-				if (Ui::ToggleRow("trig_dm", "DM mode", "Every private message counts as addressed", &value)) { rsp->SetDmOn(value); m_rsp_dm_on = value; m_store_dirty = true; }
+				if (Ui::ToggleRow("trig_dm", "DM mode", "Private messages from the people picked in Watch DMs count as addressed", &value)) { rsp->SetDmOn(value); m_rsp_dm_on = value; m_store_dirty = true; }
 				value = rsp->VisionOn();
 				if (Ui::ToggleRow("trig_vision", "Vision", "Read attached images", &value)) { rsp->SetVisionOn(value); m_rsp_vision_on = value; m_store_dirty = true; }
 				value = rsp->VoiceOn();
@@ -2382,10 +2382,10 @@ namespace AvirA
 			Ui::CardHeader("LLM responder", "Context aware replies");
 			{
 				bool running = rsp->Running();
-				bool ready = rsp->WatchCount() > 0 || rsp->DmOn();
+				bool ready = rsp->WatchCount() > 0 || rsp->DmWatchCount() > 0;
 				Ui::Pill(running ? "Running" : "Stopped", running ? Ui::PillGreen : Ui::PillNeutral);
 				ImGui::SameLine(0, 8);
-				if (g_font_small) ImGui::TextDisabled("%s watched", FormatU64(rsp->WatchCount()).c_str());
+				if (g_font_small) ImGui::TextDisabled("%s channels, %s DMs", FormatU64(rsp->WatchCount()).c_str(), FormatU64(rsp->DmWatchCount()).c_str());
 				ImGui::Dummy(ImVec2(0, 8));
 				if (Ui::Button(running ? "Stop" : "Start", 88, running ? Ui::ButtonSubtle : Ui::ButtonPrimary, 28, !running && !ready))
 				{
@@ -2399,7 +2399,7 @@ namespace AvirA
 					C_Responder* target = rsp;
 					SpawnBackground([this, target]() { target->PollOnce(); m_rsp_busy = false; });
 				}
-				if (!ready && g_font_small) { ImGui::Dummy(ImVec2(0, 4)); ImGui::TextDisabled("Pick a channel below or enable DM mode."); }
+				if (!ready && g_font_small) { ImGui::Dummy(ImVec2(0, 4)); ImGui::TextDisabled("Pick channels or people in Watch DMs below."); }
 				ImGui::Dummy(ImVec2(0, 6));
 				Ui::KeyValue("Every", (FormatI32(rsp->Interval()) + " sec").c_str(), true);
 				{
@@ -2558,6 +2558,58 @@ namespace AvirA
 					ImGui::EndTable();
 				}
 				ImGui::EndChild();
+			}
+			Ui::EndCard();
+			ImGui::Dummy(ImVec2(0, 12));
+			Ui::BeginCard("##watch_dms", 258);
+			Ui::CardHeader("Watch DMs", "People in private messages the responder answers");
+			{
+				auto dms = rsp->DmList();
+				if (Ui::Button("Refresh", 74, Ui::ButtonQuiet, 22) && !m_rsp_dm_busy)
+				{
+					m_rsp_dm_busy = true;
+					C_Responder* target = rsp;
+					SpawnBackground([this, target]() { target->RefreshDms(); m_rsp_dm_busy = false; });
+				}
+				if (m_rsp_dm_busy)
+				{
+					ImGui::SameLine(0, 6);
+					Ui::Tiny("loading...");
+				}
+				if (!dms.empty())
+				{
+					ImGui::SameLine(0, 6);
+					if (Ui::Button("Select all", 74, Ui::ButtonQuiet, 22))
+					{
+						for (auto& dm : dms) rsp->SetDmWatch(dm.m_id, true);
+						m_store_dirty = true;
+					}
+					ImGui::SameLine(0, 4);
+					if (Ui::Button("Clear", 54, Ui::ButtonQuiet, 22))
+					{
+						for (auto& dm : dms) rsp->SetDmWatch(dm.m_id, false);
+						m_store_dirty = true;
+					}
+				}
+				if (dms.empty() && !m_rsp_dm_busy)
+					Ui::Tiny("Press Refresh to load the people you have DMs with.");
+				ImGui::BeginChild("##rsp_dm_list", ImVec2(0, 150), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+				for (auto& dm : dms)
+				{
+					bool on = rsp->IsDmWatched(dm.m_id);
+					ImGui::PushID(dm.m_id.c_str());
+					std::string label = (dm.m_kind == 3 ? "[group] " : "") + Short(dm.m_name, 26);
+					if (Ui::Check(label.c_str(), &on)) { rsp->SetDmWatch(dm.m_id, on); m_store_dirty = true; }
+					ImGui::PopID();
+				}
+				ImGui::EndChild();
+				if (!dms.empty())
+				{
+					if (rsp->DmWatchCount() == 0)
+						Ui::Tiny("No people selected: private messages are ignored.");
+					else
+						Ui::Tiny((FormatU64(rsp->DmWatchCount()) + " of " + FormatU64(dms.size()) + " people selected").c_str());
+				}
 			}
 			Ui::EndCard();
 			ImGui::TableNextColumn();

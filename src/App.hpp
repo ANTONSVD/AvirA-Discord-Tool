@@ -270,6 +270,7 @@ namespace AvirA
 		std::string m_rsp_fetch_error;
 		bool m_rsp_fetch_busy = false;
 		std::atomic<bool> m_rsp_busy = false;
+		std::atomic<bool> m_rsp_dm_busy = false;
 		std::vector<S_Channel> m_dm_channels;
 		bool m_dm_loaded = false;
 		bool m_dm_busy = false;

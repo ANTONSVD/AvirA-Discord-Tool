@@ -1218,6 +1218,57 @@ namespace AvirA
 		return out;
 	}
 
+	void C_Responder::SetDmWatch(const std::string& id, bool value)
+	{
+		if (id.empty())
+			return;
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (value)
+			m_dm_watch.insert(id);
+		else
+			m_dm_watch.erase(id);
+	}
+
+	bool C_Responder::IsDmWatched(const std::string& id) const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return m_dm_watch.find(id) != m_dm_watch.end();
+	}
+
+	size_t C_Responder::DmWatchCount() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return m_dm_watch.size();
+	}
+
+	std::vector<std::string> C_Responder::DmWatchList() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		std::vector<std::string> out;
+		out.reserve(m_dm_watch.size());
+		for (auto it = m_dm_watch.begin(); it != m_dm_watch.end(); ++it)
+			out.push_back(*it);
+		std::sort(out.begin(), out.end());
+		return out;
+	}
+
+	void C_Responder::RefreshDms()
+	{
+		if (!m_client || !m_client->HasToken())
+			return;
+		std::vector<S_Channel> dms;
+		if (!m_client->FetchDMs(dms))
+			return;
+		std::lock_guard<std::mutex> guard(m_lock);
+		m_dm_list = dms;
+	}
+
+	std::vector<S_Channel> C_Responder::DmList() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return m_dm_list;
+	}
+
 	void C_Responder::Start()
 	{
 		bool expected = false;
@@ -1258,17 +1309,27 @@ namespace AvirA
 		{
 			std::vector<S_Channel> channels = WatchedChannels();
 			bool dm = false;
+			std::unordered_set<std::string> dm_pick;
 			{
 				std::lock_guard<std::mutex> guard(m_lock);
 				dm = m_dm_on;
+				dm_pick = m_dm_watch;
 			}
 			if (dm && m_client->HasToken())
 			{
 				std::vector<S_Channel> dms;
 				if (m_client->FetchDMs(dms))
 				{
+					{
+						std::lock_guard<std::mutex> guard(m_lock);
+						m_dm_list = dms;
+					}
 					for (size_t i = 0; i < dms.size(); i++)
 					{
+						if (dms[i].m_kind != 1 && dms[i].m_kind != 3)
+							continue;
+						if (dm_pick.find(dms[i].m_id) == dm_pick.end())
+							continue;
 						bool dup = false;
 						for (size_t k = 0; k < channels.size(); k++)
 						{
@@ -1278,7 +1339,7 @@ namespace AvirA
 								break;
 							}
 						}
-						if (!dup && dms[i].m_kind == 1)
+						if (!dup)
 							channels.push_back(dms[i]);
 					}
 				}
@@ -1423,7 +1484,7 @@ namespace AvirA
 				continue;
 			bool triggered = false;
 			std::string reason;
-			if (channel.m_kind == 1)
+			if (channel.m_kind == 1 || channel.m_kind == 3)
 			{
 				triggered = true;
 				reason = "direct message";

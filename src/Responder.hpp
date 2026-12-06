@@ -111,6 +111,12 @@ namespace AvirA
 		bool IsWatched(const std::string& id) const;
 		size_t WatchCount() const;
 		std::vector<S_Channel> WatchedChannels() const;
+		void SetDmWatch(const std::string& id, bool value);
+		bool IsDmWatched(const std::string& id) const;
+		size_t DmWatchCount() const;
+		std::vector<std::string> DmWatchList() const;
+		void RefreshDms();
+		std::vector<S_Channel> DmList() const;
 
 		void Start();
 		void Stop();
@@ -228,6 +234,8 @@ namespace AvirA
 		std::vector<S_ResponderAccount> m_accts;
 		std::vector<S_Channel> m_snapshot;
 		std::vector<std::string> m_watch;
+		std::unordered_set<std::string> m_dm_watch;
+		std::vector<S_Channel> m_dm_list;
 		std::unordered_map<std::string, std::string> m_seen;
 		std::unordered_map<std::string, std::vector<std::string>> m_mine;
 		std::unordered_map<std::string, u64> m_last_reply;
