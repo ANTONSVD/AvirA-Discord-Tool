@@ -28,13 +28,15 @@ namespace AvirA
 		m_rsp_reply_mine = m_store.Responder()->ReplyMine();
 		m_rsp_mention_me = m_store.Responder()->MentionMe();
 		m_rsp_typing = m_store.Responder()->TypingOn();
-		m_rsp_format = m_store.Responder()->Llm().Format();
 		m_rsp_min_len = m_store.Responder()->MinLen();
 		m_rsp_dm_on = m_store.Responder()->DmOn();
 		m_rsp_judge_on = m_store.Responder()->JudgeOn();
 		m_rsp_vision_on = m_store.Responder()->VisionOn();
+		m_rsp_voice_on = m_store.Responder()->VoiceOn();
 		m_rsp_fx = m_store.Responder()->Fx();
 		m_rsp_voice_reply = m_store.Responder()->VoiceReply();
+		m_rsp_ref_reply = m_store.Responder()->RefReply();
+		m_rsp_batch_on = m_store.Responder()->BatchOn();
 		strncpy_s(m_rsp_judge_model, m_store.Responder()->JudgeModel().c_str(), sizeof(m_rsp_judge_model) - 1);
 		{
 			auto ids = m_store.Responder()->FilterIds();
@@ -47,8 +49,8 @@ namespace AvirA
 			}
 			strncpy_s(m_rsp_filter_ids, joined.c_str(), sizeof(m_rsp_filter_ids) - 1);
 		}
-		strncpy_s(m_rsp_base, m_store.Responder()->Llm().Base().c_str(), sizeof(m_rsp_base) - 1);
-		strncpy_s(m_rsp_key, m_store.Responder()->Llm().Key().c_str(), sizeof(m_rsp_key) - 1);
+		m_rsp_provider = m_store.Responder()->Llm().ActiveProvider();
+		SyncRspProvider();
 		strncpy_s(m_rsp_prompt, m_store.Responder()->Prompt().c_str(), sizeof(m_rsp_prompt) - 1);
 		{
 			C_Store::S_SnipeCfg sc = m_store.SnipeCfg();
@@ -73,6 +75,8 @@ namespace AvirA
 			strncpy_s(m_rot_bio, rc.m_bio.c_str(), sizeof(m_rot_bio) - 1);
 			strncpy_s(m_rot_pron, rc.m_pron.c_str(), sizeof(m_rot_pron) - 1);
 			m_dump_pages = m_store.DumpPages();
+			m_dump_msgs = m_store.DumpMsgs();
+			m_dump_all = m_store.DumpAll();
 		}
 		Sapi::Voices(m_tts_voices);
 		m_store.Accent(m_accent[0], m_accent[1], m_accent[2]);
@@ -126,14 +130,141 @@ namespace AvirA
 		m_nick_seconds = m_store.NickSeconds();
 		m_nicks_loaded = true;
 		m_filter.m_limit = 200;
+		m_s2t.LoadConfig();
+		m_s2t_cfg = m_s2t.Config();
+		strncpy_s(m_s2t_prompt, m_s2t_cfg.m_prompt.c_str(), sizeof(m_s2t_prompt) - 1);
+		strncpy_s(m_s2t_device, m_s2t_cfg.m_device.c_str(), sizeof(m_s2t_device) - 1);
+		strncpy_s(m_s2t_manual, m_s2t_cfg.m_manual_channel.c_str(), sizeof(m_s2t_manual) - 1);
+		strncpy_s(m_s2t_llm_model, m_s2t_cfg.m_llm_model.c_str(), sizeof(m_s2t_llm_model) - 1);
+		strncpy_s(m_s2t_language, m_s2t_cfg.m_language.c_str(), sizeof(m_s2t_language) - 1);
+		strncpy_s(m_s2t_stt_model, m_s2t_cfg.m_stt_model.c_str(), sizeof(m_s2t_stt_model) - 1);
+		strncpy_s(m_s2t_account, m_s2t_cfg.m_account.c_str(), sizeof(m_s2t_account) - 1);
 		m_ready = true;
 		return true;
 	}
 
+	void C_App::SyncRspProvider()
+	{
+		C_Llm& llm = m_store.Responder()->Llm();
+		auto providers = llm.Providers();
+		if (providers.empty())
+			return;
+		int active = llm.ActiveProvider();
+		if (active < 0 || (size_t)active >= providers.size())
+		{
+			active = 0;
+			llm.SetActiveProvider(0);
+		}
+		m_rsp_provider = active;
+		m_rsp_format = providers[active].m_format;
+		strncpy_s(m_rsp_provider_name, providers[active].m_name.c_str(), sizeof(m_rsp_provider_name) - 1);
+		strncpy_s(m_rsp_base, providers[active].m_base.c_str(), sizeof(m_rsp_base) - 1);
+		strncpy_s(m_rsp_key, providers[active].m_key.c_str(), sizeof(m_rsp_key) - 1);
+	}
+
+	void C_App::StartS2t()
+	{
+		S_S2tConfig cfg = m_s2t_cfg;
+		std::string account = cfg.m_account.empty() ? m_store.ActiveAccount() : cfg.m_account;
+		std::string token = m_store.TokenFor(account);
+		if (token.empty())
+		{
+			m_s2t.SetError("No Discord account token. Add or select an account first.");
+			return;
+		}
+		C_Llm& llm = m_store.Responder()->Llm();
+		auto providers = llm.Providers();
+		int active = llm.ActiveProvider();
+		if (providers.empty())
+		{
+			m_s2t.SetError("No speech provider. Add an OpenAI-compatible provider in Settings.");
+			return;
+		}
+		if (active < 0 || (size_t)active >= providers.size()) active = 0;
+		int speech = active;
+		if (!cfg.m_stt_provider.empty())
+		{
+			bool found = false;
+			for (size_t i = 0; i < providers.size(); i++)
+			{
+				if (providers[i].m_name == cfg.m_stt_provider) { speech = (int)i; found = true; break; }
+			}
+			if (!found)
+			{
+				m_s2t.SetError("The selected speech provider no longer exists. Pick another one on the Speech page.");
+				return;
+			}
+		}
+		if (providers[speech].m_key.empty())
+		{
+			m_s2t.SetError("The speech provider has no API key. Add one in Settings.");
+			return;
+		}
+		std::string model = cfg.m_llm_model;
+		if (model.empty() && !providers[active].m_models.empty())
+		{
+			for (const auto& item : providers[active].m_models)
+			{
+				if (item.m_on) { model = item.m_name; break; }
+			}
+			if (model.empty()) model = providers[active].m_models.front().m_name;
+		}
+		if (cfg.m_account.empty()) cfg.m_account = account;
+		std::string speech_model = cfg.m_stt_model.empty() ? std::string("whisper-1") : cfg.m_stt_model;
+		if (speech_model == "whisper-1" && providers[speech].m_base.find("openrouter") != std::string::npos) speech_model = "openai/whisper-1";
+		if (speech_model != cfg.m_stt_model)
+		{
+			cfg.m_stt_model = speech_model;
+			m_s2t_cfg.m_stt_model = speech_model;
+			strncpy_s(m_s2t_stt_model, speech_model.c_str(), sizeof(m_s2t_stt_model) - 1);
+		}
+		m_s2t.SetConfig(cfg);
+		m_s2t.SaveConfig();
+		m_s2t.Start(token,
+			providers[speech].m_base, providers[speech].m_format, providers[speech].m_key, speech_model,
+			providers[active].m_base, providers[active].m_format, providers[active].m_key, model);
+	}
+
 	void C_App::Shutdown()
 	{
+		m_s2t.Stop();
+		WaitBackground();
 		m_nicks.Stop();
 		m_store.Shutdown();
+	}
+
+	void C_App::SpawnBackground(std::function<void()> job)
+	{
+		{
+			std::lock_guard<std::mutex> guard(m_bg_lock);
+			m_bg_jobs++;
+		}
+		try
+		{
+			std::thread([this, job]() mutable {
+				job();
+				FinishBackground();
+			}).detach();
+		}
+		catch (...)
+		{
+			FinishBackground();
+		}
+	}
+
+	void C_App::FinishBackground()
+	{
+		std::lock_guard<std::mutex> guard(m_bg_lock);
+		if (m_bg_jobs > 0)
+			m_bg_jobs--;
+		if (m_bg_jobs == 0)
+			m_bg_cv.notify_all();
+	}
+
+	void C_App::WaitBackground()
+	{
+		std::unique_lock<std::mutex> guard(m_bg_lock);
+		m_bg_cv.wait(guard, [this]() { return m_bg_jobs == 0; });
 	}
 
 	static std::string WideToUtf8(const std::wstring& wide)
@@ -299,6 +430,8 @@ namespace AvirA
 		m_store.SetActiveAccount(id);
 		m_store.Save();
 		m_login_error.clear();
+		m_sender_auto_tried = false;
+		m_sender_channels_auto_tried = false;
 		RefreshSender();
 	}
 
@@ -319,6 +452,8 @@ namespace AvirA
 		m_store.Cleaner()->Clear();
 		m_dm_channels.clear();
 		m_dm_loaded = false;
+		m_sender_auto_tried = false;
+		m_sender_channels_auto_tried = false;
 	}
 
 	void C_App::Logout()
@@ -457,27 +592,37 @@ namespace AvirA
 		}
 	}
 
-	void C_App::RefreshAllSenderChannels()
+	void C_App::RefreshAllSenderChannels(bool favorites_only)
 	{
 		if (m_sender_loading_all)
 			return;
-		m_sender_loading_all = true;
-		m_spam_error = "Loading channels...";
 		C_Spammer* spammer = m_store.Spammer();
-		std::thread([this, spammer]() {
+		if (favorites_only && spammer->Favorites().empty())
+		{
+			m_spam_error = "No favorite servers. Star a server to load it automatically.";
+			return;
+		}
+		m_sender_loading_all = true;
+		m_spam_error = favorites_only ? "Loading favorite channels..." : "Loading channels...";
+		SpawnBackground([this, spammer, favorites_only]() {
 			std::string error;
 			std::atomic<int> done(0);
-			spammer->RefreshAllChannels(error, &done);
+			spammer->RefreshAllChannels(error, &done, favorites_only);
 			auto saved = m_store.SavedPicks();
 			for (auto& pair : saved)
 				spammer->ApplyPicks(pair.first, pair.second);
 			size_t total = 0;
 			for (size_t i = 0; i < spammer->Entries().size(); i++)
+			{
+				if (favorites_only && !spammer->Entries()[i].m_favorite)
+					continue;
 				total += spammer->Entries()[i].m_channels.size();
-			m_spam_error = error.empty() ? ("Channels: " + FormatU64(total)) : error;
+			}
+			std::string label = favorites_only ? "Favorite channels: " : "Channels: ";
+			m_spam_error = error.empty() ? (label + FormatU64(total)) : error;
 			m_sender_loading_all = false;
 			m_store_dirty = true;
-		}).detach();
+		});
 	}
 
 	void C_App::SendSpam()
@@ -1022,10 +1167,10 @@ namespace AvirA
 			{
 				m_track_busy = true;
 				C_Tracker* tracker = m_store.Tracker();
-				std::thread([this, tracker]() {
+				SpawnBackground([this, tracker]() {
 					tracker->PollOnce();
 					m_track_busy = false;
-				}).detach();
+				});
 			}
 		}
 		if (m_track_busy)
@@ -1350,8 +1495,8 @@ namespace AvirA
 		ImGui::SameLine();
 		C_Theme::Help("voice readout on receivers");
 		ImGui::PushItemWidth(160);
-		const char* send_fx_names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
-		ImGui::Combo("##sendfx", &m_send_fx, send_fx_names, 9);
+		const char* send_fx_names[TextFx::FxCount] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo", "Text fx: bold italic", "Text fx: wide", "Text fx: bubble", "Text fx: flipped", "Text fx: spoiler" };
+		ImGui::Combo("##sendfx", &m_send_fx, send_fx_names, TextFx::Count());
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(110);
@@ -1609,10 +1754,10 @@ namespace AvirA
 					{
 						m_rsp_busy = true;
 						C_Responder* tool = m_store.Responder();
-						std::thread([this, tool]() {
+						SpawnBackground([this, tool]() {
 							tool->PollOnce();
 							m_rsp_busy = false;
-						}).detach();
+						});
 					}
 				}
 				if (m_rsp_busy)
@@ -1653,8 +1798,59 @@ namespace AvirA
 				}
 				ImGui::EndChild();
 
-				ImGui::BeginChild("rsp_llm", ImVec2(0, 240), true);
+				ImGui::BeginChild("rsp_llm", ImVec2(0, 310), true);
+				auto providers = responder->Llm().Providers();
+				std::vector<std::string> provider_labels;
+				std::vector<const char*> provider_items;
+				for (size_t i = 0; i < providers.size(); i++)
+					provider_labels.push_back(providers[i].m_name + " (" + FormatU64(providers[i].m_models.size()) + ")##rspprov" + FormatU64(i));
+				for (size_t i = 0; i < provider_labels.size(); i++)
+					provider_items.push_back(provider_labels[i].c_str());
+				if (m_rsp_provider < 0 || (size_t)m_rsp_provider >= providers.size())
+					m_rsp_provider = 0;
+				auto use_provider = [this, responder](int index) {
+					if (index < 0)
+						return;
+					responder->Llm().SetActiveProvider((size_t)index);
+					SyncRspProvider();
+					m_rsp_test.clear();
+					m_rsp_found.clear();
+					m_rsp_fetch_error.clear();
+					m_store_dirty = true;
+				};
 				ImGui::Text("Provider");
+				ImGui::SameLine();
+				ImGui::PushItemWidth(250);
+				if (ImGui::Combo("##rspprovider", &m_rsp_provider, provider_items.data(), (int)provider_items.size()))
+					use_provider(m_rsp_provider);
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				if (ImGui::SmallButton("+ New##rspprovadd"))
+					use_provider(responder->Llm().AddProvider(""));
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Copy##rspprovcopy"))
+					use_provider(responder->Llm().DuplicateProvider((size_t)m_rsp_provider));
+				ImGui::SameLine();
+				bool can_del_provider = providers.size() > 1;
+				if (!can_del_provider)
+					ImGui::BeginDisabled();
+				if (ImGui::SmallButton("Delete##rspprovdel"))
+				{
+					responder->Llm().RemoveProvider((size_t)m_rsp_provider);
+					use_provider(responder->Llm().ActiveProvider());
+				}
+				if (!can_del_provider)
+					ImGui::EndDisabled();
+				ImGui::PushItemWidth(180);
+				if (ImGui::InputTextWithHint("##rspname", "Provider name", m_rsp_provider_name, sizeof(m_rsp_provider_name)))
+				{
+					responder->Llm().RenameProvider((size_t)m_rsp_provider, m_rsp_provider_name);
+					m_store_dirty = true;
+				}
+				ImGui::PopItemWidth();
+				ImGui::SameLine();
+				ImGui::TextDisabled("Base URL");
+				ImGui::SameLine();
 				ImGui::PushItemWidth(-110);
 				if (ImGui::InputTextWithHint("##rspbase", "https://inference.dahl.global/v1", m_rsp_base, sizeof(m_rsp_base)))
 				{
@@ -1710,7 +1906,7 @@ namespace AvirA
 				ImGui::Separator();
 				ImGui::Text("Models");
 				ImGui::SameLine();
-				C_Theme::Help("Replies rotate through enabled models");
+				C_Theme::Help("Replies rotate through enabled models of the selected provider");
 				ImGui::BeginChild("rsp_models", ImVec2(0, 74), true);
 				auto models = responder->Llm().Models();
 				for (size_t i = 0; i < models.size(); i++)
@@ -1979,10 +2175,10 @@ namespace AvirA
 					m_store_dirty = true;
 				}
 				ImGui::SameLine();
-				const char* rsp_fx_names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
+				const char* rsp_fx_names[TextFx::FxCount] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo", "Text fx: bold italic", "Text fx: wide", "Text fx: bubble", "Text fx: flipped", "Text fx: spoiler" };
 				int rsp_fxv = responder->Fx();
 				ImGui::PushItemWidth(160);
-				if (ImGui::Combo("##rspfx", &rsp_fxv, rsp_fx_names, 9))
+				if (ImGui::Combo("##rspfx", &rsp_fxv, rsp_fx_names, TextFx::Count()))
 				{
 					responder->SetFx(rsp_fxv);
 					m_rsp_fx = rsp_fxv;
@@ -2090,7 +2286,7 @@ namespace AvirA
 				if (rsp_channels.empty())
 					ImGui::TextDisabled("Empty. Load channels in Sender first.");
 				else
-					ImGui::TextDisabled("Watched: %llu. Empty watch means first 30 loaded.", (unsigned long long)responder->WatchCount());
+					ImGui::TextDisabled("Watched: %llu.", (unsigned long long)responder->WatchCount());
 				ImGui::EndChild();
 
 				ImGui::BeginChild("rsp_log", ImVec2(0, 150), true);
@@ -2445,10 +2641,10 @@ namespace AvirA
 			{
 				m_auto_busy = true;
 				C_Auto* auto_tool = m_store.Auto();
-				std::thread([this, auto_tool]() {
+				SpawnBackground([this, auto_tool]() {
 					auto_tool->PollOnce();
 					m_auto_busy = false;
-				}).detach();
+				});
 			}
 		}
 		if (m_auto_busy)
@@ -2866,7 +3062,7 @@ namespace AvirA
 		if (all_channels.empty())
 			ImGui::TextDisabled("Empty. Load channels in Sender first.");
 		else
-			ImGui::TextDisabled("Watched: %llu. Empty watch means first 30 loaded.", (unsigned long long)m_store.Auto()->WatchCount());
+			ImGui::TextDisabled("Watched: %llu.", (unsigned long long)m_store.Auto()->WatchCount());
 		ImGui::Separator();
 		ImGui::TextDisabled("Log:");
 		ImGui::BeginChild(("autolog" + self_id).c_str(), ImVec2(0, 0), false);
@@ -4826,12 +5022,22 @@ namespace AvirA
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(150);
-		C_Theme::SliderInt("Pages/channel", &m_dump_pages, 1, 50);
+		C_Theme::SliderInt("Pages/channel", &m_dump_pages, 1, 500);
 		ImGui::PopItemWidth();
 		ImGui::SameLine();
 		ImGui::PushItemWidth(150);
 		C_Theme::SliderInt("Msgs/page", &m_dump_msgs, 10, 100);
 		ImGui::PopItemWidth();
+		ImGui::SameLine();
+		bool dump_all = m_dump_all;
+		if (C_Theme::Check("All history##dumpall", &dump_all))
+		{
+			m_dump_all = dump_all;
+			m_store.SetDumpAll(dump_all);
+			m_store_dirty = true;
+		}
+		ImGui::SameLine();
+		C_Theme::Help("All history = dump the ENTIRE channel history page by page until the start of the channel, ignoring the pages slider. Deep dumps take a while and produce huge files.");
 		if (m_dump_busy)
 		{
 			ImGui::BeginDisabled();
@@ -4839,6 +5045,9 @@ namespace AvirA
 			ImGui::EndDisabled();
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", m_dump_status.c_str());
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Stop##dump"))
+				m_dump_cancel = true;
 		}
 		else if (C_Theme::PrimaryButton("Dump server", ImVec2(160, 0)))
 		{
@@ -4849,10 +5058,12 @@ namespace AvirA
 				std::string guild = entries[m_dump_guild_index - 1].m_guild.m_id;
 				int pages = m_dump_pages;
 				int per_page = m_dump_msgs;
+				bool all = m_dump_all;
+				m_dump_cancel = false;
 				m_dump_busy = true;
 				m_dump_path.clear();
 				std::shared_ptr<C_DiscordClient> client = ActionClient(m_server_account);
-				std::thread([this, client, guild, pages, per_page]() {
+				std::thread([this, client, guild, pages, per_page, all]() {
 					char docs[MAX_PATH] = {};
 					std::string dir = ".";
 					if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs)))
@@ -4894,7 +5105,7 @@ namespace AvirA
 					set_status("members...");
 					out += "\n--- MEMBERS ---\n";
 					std::string after;
-					for (int page = 0; page < 50; page++)
+					for (int page = 0; page < (all ? 500 : 50); page++)
 					{
 						std::vector<S_GuildMember> members;
 						if (!client->FetchMembersPage(guild, after, members) || members.empty())
@@ -4913,8 +5124,12 @@ namespace AvirA
 						set_status("messages " + channels[c].m_name + " (" + FormatI32((int)(c + 1)) + "/" + FormatI32((int)channels.size()) + ")");
 						out += "\n--- MESSAGES #" + channels[c].m_name + " (" + channels[c].m_id + ") ---\n";
 						std::string before;
-						for (int page = 0; page < pages; page++)
+						u64 fetched_total = 0;
+						int max_pages = all ? 1000000 : pages;
+						for (int page = 0; page < max_pages; page++)
 						{
+							if (m_dump_cancel.load())
+								break;
 							std::vector<C_Json> msgs;
 							if (!client->FetchMessages(channels[c].m_id, per_page, before, msgs) || msgs.empty())
 								break;
@@ -4939,9 +5154,12 @@ namespace AvirA
 									out += "    [forward/reply to " + ref->GetText("message_id") + "]\n";
 							}
 							before = msgs[0].GetText("id");
+							fetched_total += msgs.size();
+							set_status("messages " + channels[c].m_name + " page " + FormatI32(page + 1) + " (" + FormatU64(fetched_total) + " so far)");
 							if (msgs.size() < (size_t)per_page)
 								break;
-							std::this_thread::sleep_for(std::chrono::milliseconds(300));
+							for (int left = 0; left < 3 && !m_dump_cancel.load(); left++)
+								std::this_thread::sleep_for(std::chrono::milliseconds(100));
 						}
 					}
 					FILE* file = nullptr;
@@ -5486,72 +5704,13 @@ namespace AvirA
 			m_last_save = NowMillis();
 		}
 		ImGui::PushStyleVar(ImGuiStyleVar_Alpha, fade);
-		ImGui::SetNextWindowPos(ImVec2(0, 0));
-		ImGui::SetNextWindowSize(m_win_size);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-		ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-		ImGui::PopStyleVar();
-		DrawHeaderBar();
-		ImGui::SetCursorPos(ImVec2(10.0f, 54.0f));
-		ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065f, 0.060f, 0.095f, 1.0f));
-		ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.10f));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 10));
-		ImGui::BeginChild("content", ImVec2(m_win_size.x - 20.0f, m_win_size.y - 92.0f), true);
-		for (int g = 0; g < 12; g++)
+		if (m_s2t_cfg.m_auto_start && !m_s2t_auto_done && m_store.Logged() && !m_s2t.Running())
 		{
-			std::string fname = "goto_" + FormatI32(g);
-			if (GetFileAttributesA(fname.c_str()) != INVALID_FILE_ATTRIBUTES)
-			{
-				m_tab = g;
-				DeleteFileA(fname.c_str());
-			}
+			m_s2t_auto_done = true;
+			StartS2t();
 		}
-		if (ImGui::IsKeyDown(ImGuiMod_Ctrl))
-		{
-			const ImGuiKey num_keys[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5, ImGuiKey_6, ImGuiKey_7, ImGuiKey_8, ImGuiKey_9, ImGuiKey_0 };
-			for (int i = 0; i < 10; i++)
-			{
-				if (ImGui::IsKeyPressed(num_keys[i]) && m_tab != i)
-					m_tab = i;
-			}
-		}
-		if (!m_store.Logged())
-		{
-			DrawLogin();
-		}
-		else
-		{
-			if (m_tab == 0)
-				DrawTracker();
-			else if (m_tab == 1)
-				DrawSnipe();
-			else if (m_tab == 2)
-				DrawSender();
-			else if (m_tab == 3)
-				DrawCleaner();
-			else if (m_tab == 4)
-				DrawAutomatic();
-			else if (m_tab == 5)
-				DrawTyping();
-			else if (m_tab == 6)
-				DrawWebhooks();
-			else if (m_tab == 7)
-				DrawChecker();
-			else if (m_tab == 8)
-				DrawRaid();
-			else if (m_tab == 9)
-				DrawVoice();
-			else if (m_tab == 10)
-				DrawServer();
-			else
-				DrawSettings();
-		}
-		ImGui::EndChild();
-		ImGui::PopStyleVar();
-		ImGui::PopStyleColor(2);
-		DrawFooterBar();
-		DrawResizeGrip();
-		ImGui::End();
+		m_s2t.Tick();
+		DrawUi();
 		ImGui::PopStyleVar();
 	}
 }

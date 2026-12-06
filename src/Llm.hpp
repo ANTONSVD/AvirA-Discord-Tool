@@ -10,6 +10,15 @@ namespace AvirA
 		bool m_on = true;
 	};
 
+	struct S_LlmProvider
+	{
+		std::string m_name;
+		std::string m_base;
+		int m_format = 0;
+		std::string m_key;
+		std::vector<S_LlmModel> m_models;
+	};
+
 	class C_Llm
 	{
 	public:
@@ -20,6 +29,16 @@ namespace AvirA
 		std::string Base() const;
 		int Format() const;
 		std::string Key() const;
+
+		int AddProvider(const std::string& name = "");
+		int DuplicateProvider(size_t index);
+		void RemoveProvider(size_t index);
+		void RenameProvider(size_t index, const std::string& name);
+		bool SetActiveProvider(size_t index);
+		int ActiveProvider() const;
+		std::vector<S_LlmProvider> Providers() const;
+		void SetProviderConfig(size_t index, const std::string& name, const std::string& base, int format, const std::string& key);
+		void AddModelAt(size_t index, const std::string& name, bool on);
 
 		int AddModel(const std::string& name);
 		void RemoveModel(size_t index);
@@ -32,6 +51,8 @@ namespace AvirA
 		bool ChatSingle(const std::string& model, const std::string& system, const std::string& user, std::string& out, std::string& error, const std::string& image_data_uri = "");
 		bool Test(std::string& status);
 		bool FetchModels(std::vector<std::string>& out, std::string& error);
+		bool Transcribe(const std::string& bytes, std::string& out, std::string& error);
+		bool TranscribeEx(const std::string& bytes, const std::string& mime, const std::string& filename, const std::string& model, const std::string& language, const std::string& prompt, std::string& out, std::string& error);
 
 		struct S_Usage
 		{
@@ -48,19 +69,13 @@ namespace AvirA
 		void UsageReset();
 
 	private:
-		std::string Root() const;
-		std::string ChatUrl() const;
-		std::string ModelsUrl() const;
-		std::vector<std::string> Headers() const;
-		std::string BuildPayload(const std::string& model, const std::string& system, const std::string& user, bool stream, const std::string& image_data_uri) const;
-		bool ChatModel(const std::string& model, const std::string& system, const std::string& user, const std::string& image_data_uri, std::string& out, std::string& error, int attempts);
+		S_LlmProvider ActiveProviderCopy() const;
+		bool ChatModel(const S_LlmProvider& provider, const std::string& model, const std::string& system, const std::string& user, const std::string& image_data_uri, std::string& out, std::string& error, int attempts);
 		void CountReq(bool ok, size_t chars);
 
 		mutable std::mutex m_lock;
-		std::string m_base;
-		int m_format = 0;
-		std::string m_key;
-		std::vector<S_LlmModel> m_models;
+		std::vector<S_LlmProvider> m_providers;
+		size_t m_active = 0;
 		C_Http m_http;
 		std::atomic<u64> m_rr = 0;
 		std::atomic<u64> m_req = 0;

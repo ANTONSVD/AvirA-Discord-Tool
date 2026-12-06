@@ -150,6 +150,8 @@ namespace AvirA
 		void SetDumpPages(int pages);
 		int DumpMsgs() const;
 		void SetDumpMsgs(int msgs);
+		bool DumpAll() const;
+		void SetDumpAll(bool all);
 
 	private:
 		C_DiscordClient m_client;
@@ -163,9 +165,9 @@ namespace AvirA
 		C_Webhooks m_webhooks;
 		std::string m_last_hook;
 		std::vector<S_SavedHook> m_hooks;
-		float m_accent_r = 0.898f;
-		float m_accent_g = 0.283f;
-		float m_accent_b = 0.302f;
+		float m_accent_r = 0.878f;
+		float m_accent_g = 0.627f;
+		float m_accent_b = 0.294f;
 		std::string m_token;
 		std::string m_me_name;
 		std::string m_me_id;
@@ -200,5 +202,6 @@ namespace AvirA
 		S_RotCfg m_rot_cfg;
 		int m_dump_pages = 3;
 		int m_dump_msgs = 100;
+		bool m_dump_all = false;
 	};
 }

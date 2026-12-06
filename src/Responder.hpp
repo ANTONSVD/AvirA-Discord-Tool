@@ -2,6 +2,7 @@
 #include "Discord.hpp"
 #include "Llm.hpp"
 #include <memory>
+#include <condition_variable>
 
 namespace AvirA
 {
@@ -83,11 +84,17 @@ namespace AvirA
 		void SetJudgeModel(const std::string& model);
 		std::string JudgeModel() const;
 		void SetVisionOn(bool value);
+		void SetVoiceOn(bool value);
+		bool VoiceOn() const;
 		bool VisionOn() const;
 		void SetFx(int fx);
 		int Fx() const;
 		void SetVoiceReply(bool value);
 		bool VoiceReply() const;
+		void SetRefReply(bool value);
+		bool RefReply() const;
+		void SetBatchOn(bool value);
+		bool BatchOn() const;
 		void SetPrompt(const std::string& prompt);
 		std::string Prompt() const;
 		void SetKeywords(const std::vector<std::string>& keywords);
@@ -139,8 +146,11 @@ namespace AvirA
 			bool m_judge_on = false;
 			std::string m_judge_model;
 			bool m_vision_on = false;
+			bool m_voice_on = true;
 			int m_fx = 0;
 			bool m_voice_reply = false;
+			bool m_ref_reply = true;
+			bool m_batch_on = true;
 			std::vector<std::string> m_our_names;
 			int m_context = 12;
 			int m_cooldown = 4;
@@ -151,14 +161,18 @@ namespace AvirA
 
 		void Worker();
 		void ScanChannel(const S_Channel& channel);
-		void HandleTrigger(const S_Channel& channel, const C_Json& item, const std::string& message_id, const C_Json* author, const std::string& author_id, const std::string& reason, const S_Settings& snap, const std::vector<S_ResponderAccount>& writers, const std::string& my_id, std::vector<std::string>& mine, bool loose);
+		void FlushBatches();
+		void HandleTrigger(const S_Channel& channel, const std::vector<C_Json>& items, const std::string& message_id, const C_Json* author, const std::string& author_id, const std::string& reason, const S_Settings& snap, const std::vector<S_ResponderAccount>& writers, const std::string& my_id, std::vector<std::string>& mine, bool loose, bool skip_reply);
 		void Emit(const std::string& kind, const std::string& text);
 		void SaveMemory(const std::string& id, const std::string& text);
 		void SaveSummary(const std::string& id, const std::string& text);
+		void SpawnTask(std::function<void()> job);
+		void TaskFinished();
 
 		C_DiscordClient* m_client = nullptr;
 		C_Llm m_llm;
 		mutable std::mutex m_lock;
+		mutable std::mutex m_log_lock;
 		int m_interval = 6;
 		int m_context = 12;
 		int m_cooldown = 4;
@@ -186,11 +200,26 @@ namespace AvirA
 		bool m_judge_on = false;
 		std::string m_judge_model;
 		bool m_vision_on = false;
+		bool m_voice_on = true;
 		int m_fx = 0;
 		bool m_voice_reply = false;
+		bool m_ref_reply = true;
+		bool m_batch_on = true;
 		std::unordered_map<std::string, std::string> m_memory;
 		std::unordered_map<std::string, std::string> m_summaries;
 		std::unordered_set<std::string> m_summ_busy;
+		struct S_Batch
+		{
+			std::vector<C_Json> m_items;
+			std::vector<std::string> m_ids;
+			std::string m_channel_name;
+			std::string m_reason;
+			bool m_loose = false;
+			bool m_skip = false;
+			S_Settings m_snap;
+			u64 m_updated = 0;
+		};
+		std::unordered_map<std::string, S_Batch> m_batches;
 		std::unordered_map<std::string, u64> m_last_mem;
 		std::string m_prompt;
 		std::vector<std::string> m_keywords;
@@ -205,6 +234,9 @@ namespace AvirA
 		std::unordered_map<std::string, u64> m_partners;
 		std::unordered_map<std::string, std::vector<std::string>> m_recent;
 		std::atomic<int> m_active = 0;
+		std::mutex m_task_lock;
+		std::condition_variable m_task_cv;
+		int m_tasks = 0;
 		std::vector<S_ResponderLog> m_logs;
 		std::thread m_thread;
 		std::atomic<bool> m_running = false;

@@ -115,13 +115,22 @@ namespace AvirA
 
 	bool C_Auto::AddTarget(const std::string& id, std::string& error)
 	{
+		std::string raw = Trimmed(id);
+		std::string lower = raw;
+		for (char& c : lower)
+			c = (char)tolower((unsigned char)c);
 		std::string clean;
-		for (char c : id)
+		if (raw == "*" || lower == "all" || lower == "everyone")
+			clean = "*";
+		else
 		{
-			if (c >= '0' && c <= '9')
-				clean.push_back(c);
+			for (char c : raw)
+			{
+				if (c >= '0' && c <= '9')
+					clean.push_back(c);
+			}
 		}
-		if (clean.size() < 10 || clean.size() > 22)
+		if (clean != "*" && (clean.size() < 10 || clean.size() > 22))
 		{
 			error = "Bad id";
 			return false;
@@ -137,8 +146,8 @@ namespace AvirA
 				}
 			}
 		}
-		std::string name;
-		if (m_client && m_client->HasToken())
+		std::string name = clean == "*" ? "Everyone" : "";
+		if (clean != "*" && m_client && m_client->HasToken())
 		{
 			S_Profile profile;
 			if (m_client->FetchUser(clean, profile) && !profile.m_name.empty())
@@ -175,6 +184,7 @@ namespace AvirA
 		}
 		S_AutoTarget item;
 		item.m_id = id;
+		item.m_name = id == "*" ? "Everyone" : "";
 		item.m_on = on;
 		item.m_reply_on = reply_on;
 		item.m_replies = replies;
@@ -218,6 +228,14 @@ namespace AvirA
 		{
 			if (m_items[i].m_id == id)
 				return &m_items[i];
+		}
+		if (id != "*")
+		{
+			for (size_t i = 0; i < m_items.size(); i++)
+			{
+				if (m_items[i].m_id == "*")
+					return &m_items[i];
+			}
 		}
 		return nullptr;
 	}
@@ -489,13 +507,6 @@ namespace AvirA
 		if (!m_polling.compare_exchange_strong(expected, true))
 			return;
 		std::vector<S_Channel> channels = WatchedChannels();
-		if (channels.empty())
-		{
-			std::lock_guard<std::mutex> guard(m_lock);
-			channels.clear();
-			for (size_t i = 0; i < m_snapshot.size() && channels.size() < 30; i++)
-				channels.push_back(m_snapshot[i]);
-		}
 		for (size_t i = 0; i < channels.size(); i++)
 		{
 			ScanChannel(channels[i]);
@@ -567,6 +578,10 @@ namespace AvirA
 			return;
 		if (recent.empty())
 			return;
+		std::stable_sort(recent.begin(), recent.end(), [](const C_Json& a, const C_Json& b) {
+			return C_DiscordClient::SnowflakeTime(a.GetText("id")) < C_DiscordClient::SnowflakeTime(b.GetText("id"));
+		});
+		std::string self_id = m_client ? C_DiscordClient::TokenUserId(m_client->Token()) : "";
 		for (int i = (int)recent.size() - 1; i >= 0 && m_polling; i--)
 		{
 			const C_Json& item = recent[i];
@@ -579,6 +594,21 @@ namespace AvirA
 				m_seen[channel.m_id] = message_id;
 			}
 			if (author_id.empty() || bot)
+				continue;
+			bool ours = !self_id.empty() && author_id == self_id;
+			if (!ours)
+			{
+				std::lock_guard<std::mutex> guard(m_lock);
+				for (size_t a = 0; a < m_accts.size(); a++)
+				{
+					if (m_accts[a].m_id == author_id)
+					{
+						ours = true;
+						break;
+					}
+				}
+			}
+			if (ours)
 				continue;
 			if (first && started > 0 && C_DiscordClient::SnowflakeTime(message_id) < started)
 				continue;
@@ -684,6 +714,8 @@ namespace AvirA
 											return;
 										if (writer.DeleteMessage(channel_id, reply_id))
 										{
+											if (!*alive)
+												return;
 											std::lock_guard<std::mutex> guard(m_lock);
 											S_AutoTarget* again = Find(target_id);
 											if (again)

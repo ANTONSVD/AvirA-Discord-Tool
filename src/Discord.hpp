@@ -137,6 +137,8 @@ struct S_GuildMember
 		bool FetchUser(const std::string& id, S_Profile& out);
 		bool FetchGuilds(std::vector<S_Guild>& out);
 		bool FetchChannels(const std::string& guild, std::vector<S_Channel>& out);
+		bool FetchChannel(const std::string& id, S_Channel& out, std::string& error, std::string* recipient = nullptr);
+		bool FetchGuildInfo(const std::string& id, S_Guild& out);
 		bool FetchThreads(const std::string& guild, std::vector<S_Channel>& out);
 		bool FetchDMs(std::vector<S_Channel>& out);
 		static bool SendableKind(int kind);

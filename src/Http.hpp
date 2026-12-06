@@ -49,6 +49,7 @@ namespace AvirA
 		S_HttpResult DeleteFull(const std::string& url);
 		S_HttpResult PostMultipart(const std::string& path, const std::string& json, const std::vector<S_UploadFile>& files);
 		S_HttpResult PostMultipartFull(const std::string& url, const std::string& json, const std::vector<S_UploadFile>& files);
+		S_HttpResult PostRawFull(const std::string& url, const std::string& body, const std::string& content, const std::vector<std::string>& headers);
 		bool GetFull(const std::string& url, std::string& body, std::string& mime);
 
 	private:

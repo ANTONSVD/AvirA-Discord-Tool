@@ -99,7 +99,7 @@ namespace AvirA
 		return true;
 	}
 
-	bool C_Spammer::RefreshAllChannels(std::string& error, std::atomic<int>* done)
+	bool C_Spammer::RefreshAllChannels(std::string& error, std::atomic<int>* done, bool favorites_only)
 	{
 		if (!m_client || !m_client->HasToken())
 		{
@@ -107,8 +107,12 @@ namespace AvirA
 			return false;
 		}
 		int failed = 0;
+		int targets = 0;
 		for (size_t i = 0; i < m_entries.size(); i++)
 		{
+			if (favorites_only && !m_entries[i].m_favorite)
+				continue;
+			targets++;
 			std::string item_error;
 			if (!RefreshChannels(m_entries[i], item_error))
 				failed++;
@@ -116,7 +120,7 @@ namespace AvirA
 				(*done)++;
 			std::this_thread::sleep_for(std::chrono::milliseconds(300));
 		}
-		if (failed == (int)m_entries.size() && !m_entries.empty())
+		if (targets > 0 && failed == targets)
 		{
 			error = "No channels loaded";
 			return false;

@@ -283,19 +283,21 @@ namespace AvirA
 		}
 		text += "[responder]\n";
 		text += "rsp_interval=" + FormatI32(m_responder.Interval()) + "\n";
-		text += "rsp_base=" + m_responder.Llm().Base() + "\n";
-		text += "rsp_format=" + FormatI32(m_responder.Llm().Format()) + "\n";
-		text += "rsp_key=" + m_responder.Llm().Key() + "\n";
 		{
-			auto models = m_responder.Llm().Models();
-			std::string list;
-			for (size_t i = 0; i < models.size(); i++)
+			auto providers = m_responder.Llm().Providers();
+			for (size_t i = 0; i < providers.size(); i++)
 			{
-				if (i)
-					list.push_back('\x1F');
-				list += Escaped(models[i].m_name) + "|" + (models[i].m_on ? "1" : "0");
+				std::string line = Escaped(providers[i].m_name) + '\x1F' + Escaped(providers[i].m_base) + '\x1F' + FormatI32(providers[i].m_format) + '\x1F' + Escaped(providers[i].m_key);
+				for (size_t k = 0; k < providers[i].m_models.size(); k++)
+				{
+					line.push_back('\x1F');
+					line += Escaped(providers[i].m_models[k].m_name);
+					line.push_back('\x1F');
+					line += providers[i].m_models[k].m_on ? "1" : "0";
+				}
+				text += "rsp_prov_" + FormatI32((int)i) + "=" + line + "\n";
 			}
-			text += "rsp_models=" + list + "\n";
+			text += "rsp_provider=" + FormatI32(m_responder.Llm().ActiveProvider()) + "\n";
 		}
 		text += "rsp_prompt=" + Escaped(m_responder.Prompt()) + "\n";
 		text += "rsp_context=" + FormatI32(m_responder.Context()) + "\n";
@@ -375,8 +377,11 @@ namespace AvirA
 		text += "rsp_judgeon=" + std::string(m_responder.JudgeOn() ? "1" : "0") + "\n";
 		text += "rsp_judgemodel=" + m_responder.JudgeModel() + "\n";
 		text += "rsp_visionon=" + std::string(m_responder.VisionOn() ? "1" : "0") + "\n";
+		text += "rsp_voiceon=" + std::string(m_responder.VoiceOn() ? "1" : "0") + "\n";
 		text += "rsp_fx=" + FormatI32(m_responder.Fx()) + "\n";
 		text += "rsp_voicereply=" + std::string(m_responder.VoiceReply() ? "1" : "0") + "\n";
+		text += "rsp_refreply=" + std::string(m_responder.RefReply() ? "1" : "0") + "\n";
+		text += "rsp_batchon=" + std::string(m_responder.BatchOn() ? "1" : "0") + "\n";
 		text += "[snipe]\n";
 		{
 			text += "snipe_on=" + std::string(m_snipe_cfg.m_on ? "1" : "0") + "\n";
@@ -400,6 +405,7 @@ namespace AvirA
 		text += "rot_pron=" + Escaped(m_rot_cfg.m_pron) + "\n";
 		text += "dump_pages=" + FormatI32(m_dump_pages) + "\n";
 		text += "dump_msgs=" + FormatI32(m_dump_msgs) + "\n";
+		text += "dump_all=" + std::string(m_dump_all ? "1" : "0") + "\n";
 		auto tracked = m_tracker.All();
 		for (size_t i = 0; i < tracked.size(); i++)
 		{
@@ -440,7 +446,7 @@ namespace AvirA
 		long size = std::ftell(file);
 		std::fseek(file, 0, SEEK_SET);
 		std::string text;
-		if (size > 0 && size < 65536)
+		if (size > 0 && size < 262144)
 		{
 			text.resize((size_t)size);
 			size_t got = std::fread(&text[0], 1, text.size(), file);
@@ -800,6 +806,38 @@ namespace AvirA
 			}
 			if (line.rfind("rsp_interval=", 0) == 0)
 				m_responder.SetInterval(std::atoi(line.substr(13).c_str()));
+			if (line.rfind("rsp_prov_", 0) == 0)
+			{
+				size_t eq = line.find('=');
+				if (eq != std::string::npos && eq > 9)
+				{
+					std::string key = line.substr(9, eq - 9);
+					bool digits = !key.empty();
+					for (size_t k = 0; k < key.size(); k++)
+					{
+						if (key[k] < '0' || key[k] > '9')
+							digits = false;
+					}
+					int index = digits ? std::atoi(key.c_str()) : -1;
+					if (index >= 0 && index < 12)
+					{
+						std::vector<std::string> parts = SplitUnit(line.substr(eq + 1));
+						if (parts.size() >= 4)
+						{
+							m_responder.Llm().SetProviderConfig((size_t)index, parts[0], parts[1], std::atoi(parts[2].c_str()), parts[3]);
+							for (size_t k = 4; k + 1 < parts.size(); k += 2)
+								m_responder.Llm().AddModelAt((size_t)index, parts[k], parts[k + 1] == "1");
+						}
+					}
+				}
+			}
+			if (line.rfind("rsp_provider=", 0) == 0)
+			{
+				int active = std::atoi(line.substr(13).c_str());
+				if (active < 0)
+					active = 0;
+				m_responder.Llm().SetActiveProvider((size_t)active);
+			}
 			if (line.rfind("rsp_base=", 0) == 0)
 				m_responder.Llm().SetBase(line.substr(9));
 			if (line.rfind("rsp_format=", 0) == 0)
@@ -918,12 +956,18 @@ namespace AvirA
 				m_responder.SetJudgeOn(Trimmed(line.substr(12)) == "1");
 			if (line.rfind("rsp_judgemodel=", 0) == 0)
 				m_responder.SetJudgeModel(line.substr(15));
-			if (line.rfind("rsp_visionon=", 0) == 0)
+						if (line.rfind("rsp_visionon=", 0) == 0)
 				m_responder.SetVisionOn(Trimmed(line.substr(13)) == "1");
+			if (line.rfind("rsp_voiceon=", 0) == 0)
+				m_responder.SetVoiceOn(Trimmed(line.substr(12)) == "1");
 			if (line.rfind("rsp_fx=", 0) == 0)
 				m_responder.SetFx(std::atoi(line.substr(7).c_str()));
 			if (line.rfind("rsp_voicereply=", 0) == 0)
 				m_responder.SetVoiceReply(Trimmed(line.substr(15)) == "1");
+			if (line.rfind("rsp_refreply=", 0) == 0)
+				m_responder.SetRefReply(Trimmed(line.substr(13)) == "1");
+			if (line.rfind("rsp_batchon=", 0) == 0)
+				m_responder.SetBatchOn(Trimmed(line.substr(12)) == "1");
 			if (line.rfind("snipe_on=", 0) == 0)
 				m_snipe_cfg.m_on = Trimmed(line.substr(9)) == "1";
 			if (line.rfind("snipe_deleted=", 0) == 0)
@@ -962,6 +1006,8 @@ namespace AvirA
 				m_dump_pages = std::atoi(line.substr(11).c_str());
 			if (line.rfind("dump_msgs=", 0) == 0)
 				m_dump_msgs = std::atoi(line.substr(10).c_str());
+			if (line.rfind("dump_all=", 0) == 0)
+				m_dump_all = Trimmed(line.substr(9)) == "1";
 			if (line.rfind("nicksec=", 0) == 0)
 			{
 				int seconds = std::atoi(line.substr(8).c_str());
@@ -1196,6 +1242,16 @@ namespace AvirA
 	void C_Store::SetDumpMsgs(int msgs)
 	{
 		m_dump_msgs = msgs < 10 ? 10 : (msgs > 100 ? 100 : msgs);
+	}
+
+	bool C_Store::DumpAll() const
+	{
+		return m_dump_all;
+	}
+
+	void C_Store::SetDumpAll(bool all)
+	{
+		m_dump_all = all;
 	}
 
 	C_Typing* C_Store::Typing()

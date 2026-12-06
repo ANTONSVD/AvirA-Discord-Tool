@@ -1,4 +1,5 @@
 #include "Llm.hpp"
+#include <Windows.h>
 
 namespace AvirA
 {
@@ -158,96 +159,259 @@ namespace AvirA
 		}
 	}
 
+	static bool CleanModelName(const std::string& name, std::string& out)
+	{
+		out = Trimmed(name);
+		if (out.empty() || out.size() > 120 || out.find('\x1F') != std::string::npos)
+			return false;
+		if (out.rfind("models/", 0) == 0)
+			out = out.substr(7);
+		return !out.empty();
+	}
+
+	static bool ProviderNameTaken(const std::vector<S_LlmProvider>& providers, const std::string& name)
+	{
+		for (size_t i = 0; i < providers.size(); i++)
+		{
+			if (providers[i].m_name == name)
+				return true;
+		}
+		return false;
+	}
+
+	static std::string UniqueProviderName(const std::vector<S_LlmProvider>& providers, const std::string& wanted)
+	{
+		std::string base = Trimmed(wanted);
+		if (base.size() > 63)
+			base = base.substr(0, 63);
+		if (base.empty())
+			base = "Provider";
+		if (!ProviderNameTaken(providers, base))
+			return base;
+		for (int n = 2; n < 1000; n++)
+		{
+			std::string candidate = base + " " + FormatI32(n);
+			if (!ProviderNameTaken(providers, candidate))
+				return candidate;
+		}
+		return base;
+	}
+
 	C_Llm::C_Llm()
 	{
 		m_http.SetRecvTimeout(45000);
+		S_LlmProvider provider;
+		provider.m_name = "Default";
+		m_providers.push_back(provider);
 	}
 
 	void C_Llm::SetBase(const std::string& base)
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		m_base = Trimmed(base);
+		if (m_active < m_providers.size())
+			m_providers[m_active].m_base = Trimmed(base);
 	}
 
 	void C_Llm::SetFormat(int format)
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		m_format = format == 1 ? 1 : 0;
+		if (m_active < m_providers.size())
+			m_providers[m_active].m_format = format == 1 ? 1 : 0;
 	}
 
 	void C_Llm::SetKey(const std::string& key)
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		m_key = Trimmed(key);
+		if (m_active < m_providers.size())
+			m_providers[m_active].m_key = Trimmed(key);
 	}
 
 	std::string C_Llm::Base() const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		return m_base;
+		return m_active < m_providers.size() ? m_providers[m_active].m_base : "";
 	}
 
 	int C_Llm::Format() const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		return m_format;
+		return m_active < m_providers.size() ? m_providers[m_active].m_format : 0;
 	}
 
 	std::string C_Llm::Key() const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		return m_key;
+		return m_active < m_providers.size() ? m_providers[m_active].m_key : "";
+	}
+
+	int C_Llm::AddProvider(const std::string& name)
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (m_providers.size() >= 12)
+			return -1;
+		S_LlmProvider provider;
+		provider.m_name = UniqueProviderName(m_providers, name);
+		m_providers.push_back(provider);
+		return (int)m_providers.size() - 1;
+	}
+
+	int C_Llm::DuplicateProvider(size_t index)
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= m_providers.size() || m_providers.size() >= 12)
+			return -1;
+		S_LlmProvider copy = m_providers[index];
+		copy.m_name = UniqueProviderName(m_providers, copy.m_name.empty() ? "Provider copy" : copy.m_name + " copy");
+		m_providers.push_back(copy);
+		return (int)m_providers.size() - 1;
+	}
+
+	void C_Llm::RemoveProvider(size_t index)
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= m_providers.size())
+			return;
+		m_providers.erase(m_providers.begin() + index);
+		if (m_providers.empty())
+		{
+			S_LlmProvider provider;
+			provider.m_name = "Default";
+			m_providers.push_back(provider);
+		}
+		if (m_active > index)
+			m_active--;
+		if (m_active >= m_providers.size())
+			m_active = m_providers.size() - 1;
+	}
+
+	void C_Llm::RenameProvider(size_t index, const std::string& name)
+	{
+		std::string clean = Trimmed(name);
+		if (clean.empty() || clean.size() > 63 || clean.find('\x1F') != std::string::npos)
+			return;
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= m_providers.size())
+			return;
+		m_providers[index].m_name = clean;
+	}
+
+	bool C_Llm::SetActiveProvider(size_t index)
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= m_providers.size())
+			return false;
+		m_active = index;
+		return true;
+	}
+
+	int C_Llm::ActiveProvider() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return (int)m_active;
+	}
+
+	std::vector<S_LlmProvider> C_Llm::Providers() const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		return m_providers;
+	}
+
+	void C_Llm::SetProviderConfig(size_t index, const std::string& name, const std::string& base, int format, const std::string& key)
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= 12)
+			return;
+		while (m_providers.size() <= index)
+		{
+			S_LlmProvider provider;
+			provider.m_name = "Provider " + FormatI32((int)m_providers.size() + 1);
+			m_providers.push_back(provider);
+		}
+		std::string clean = Trimmed(name);
+		if (!clean.empty() && clean.size() <= 63 && clean.find('\x1F') == std::string::npos)
+			m_providers[index].m_name = clean;
+		m_providers[index].m_base = Trimmed(base);
+		m_providers[index].m_format = format == 1 ? 1 : 0;
+		m_providers[index].m_key = Trimmed(key);
+	}
+
+	void C_Llm::AddModelAt(size_t index, const std::string& name, bool on)
+	{
+		std::string clean;
+		if (!CleanModelName(name, clean))
+			return;
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (index >= m_providers.size())
+			return;
+		std::vector<S_LlmModel>& models = m_providers[index].m_models;
+		for (size_t i = 0; i < models.size(); i++)
+		{
+			if (models[i].m_name == clean)
+			{
+				models[i].m_on = on;
+				return;
+			}
+		}
+		if (models.size() >= 30)
+			return;
+		S_LlmModel item;
+		item.m_name = clean;
+		item.m_on = on;
+		models.push_back(item);
 	}
 
 	int C_Llm::AddModel(const std::string& name)
 	{
-		std::string clean = Trimmed(name);
-		if (clean.empty() || clean.size() > 120 || clean.find('\x1F') != std::string::npos)
+		std::string clean;
+		if (!CleanModelName(name, clean))
 			return -1;
-		if (clean.rfind("models/", 0) == 0)
-			clean = clean.substr(7);
 		std::lock_guard<std::mutex> guard(m_lock);
-		for (size_t i = 0; i < m_models.size(); i++)
+		if (m_active >= m_providers.size())
+			return -1;
+		std::vector<S_LlmModel>& models = m_providers[m_active].m_models;
+		for (size_t i = 0; i < models.size(); i++)
 		{
-			if (m_models[i].m_name == clean)
+			if (models[i].m_name == clean)
 				return (int)i;
 		}
-		if (m_models.size() >= 30)
+		if (models.size() >= 30)
 			return -1;
 		S_LlmModel item;
 		item.m_name = clean;
 		item.m_on = true;
-		m_models.push_back(item);
-		return (int)m_models.size() - 1;
+		models.push_back(item);
+		return (int)models.size() - 1;
 	}
 
 	void C_Llm::RemoveModel(size_t index)
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		if (index < m_models.size())
-			m_models.erase(m_models.begin() + index);
+		if (m_active < m_providers.size() && index < m_providers[m_active].m_models.size())
+			m_providers[m_active].m_models.erase(m_providers[m_active].m_models.begin() + index);
 	}
 
 	void C_Llm::SetModelOn(size_t index, bool value)
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		if (index < m_models.size())
-			m_models[index].m_on = value;
+		if (m_active < m_providers.size() && index < m_providers[m_active].m_models.size())
+			m_providers[m_active].m_models[index].m_on = value;
 	}
 
 	std::vector<S_LlmModel> C_Llm::Models() const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		return m_models;
+		return m_active < m_providers.size() ? m_providers[m_active].m_models : std::vector<S_LlmModel>();
 	}
 
 	size_t C_Llm::EnabledCount() const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
 		size_t count = 0;
-		for (size_t i = 0; i < m_models.size(); i++)
+		if (m_active >= m_providers.size())
+			return 0;
+		for (size_t i = 0; i < m_providers[m_active].m_models.size(); i++)
 		{
-			if (m_models[i].m_on)
+			if (m_providers[m_active].m_models[i].m_on)
 				count++;
 		}
 		return count;
@@ -257,54 +421,73 @@ namespace AvirA
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
 		std::string out;
-		for (size_t i = 0; i < m_models.size(); i++)
+		if (m_active >= m_providers.size())
+			return out;
+		for (size_t i = 0; i < m_providers[m_active].m_models.size(); i++)
 		{
-			if (!m_models[i].m_on)
+			if (!m_providers[m_active].m_models[i].m_on)
 				continue;
 			if (!out.empty())
 				out += ", ";
-			out += m_models[i].m_name;
+			out += m_providers[m_active].m_models[i].m_name;
 		}
 		return out;
 	}
 
-	std::string C_Llm::Root() const
+	S_LlmProvider C_Llm::ActiveProviderCopy() const
 	{
-		std::string base = Trimmed(m_base);
-		if (base.empty())
-			return "";
-		if (base.find("://") == std::string::npos)
-			base = "https://" + base;
-		while (base.size() > 1 && base.back() == '/')
-			base.pop_back();
-		return base;
+		std::lock_guard<std::mutex> guard(m_lock);
+		if (m_providers.empty())
+			return S_LlmProvider();
+		size_t index = m_active < m_providers.size() ? m_active : 0;
+		return m_providers[index];
 	}
 
-	std::string C_Llm::ChatUrl() const
+	static std::string RootOf(const std::string& base)
 	{
-		std::string base = Root();
+		std::string out = Trimmed(base);
+		if (out.empty())
+			return "";
+		if (out.find("://") == std::string::npos)
+			out = "https://" + out;
+		while (out.size() > 1 && out.back() == '/')
+			out.pop_back();
+		return out;
+	}
+
+	static std::string AudioUrlOf(const S_LlmProvider& provider)
+	{
+		std::string base = RootOf(provider.m_base);
+		if (base.empty()) return "";
+		bool v1 = base.size() >= 3 && base.compare(base.size() - 3, 3, "/v1") == 0;
+		return base + (v1 ? "/audio/transcriptions" : "/v1/audio/transcriptions");
+	}
+
+	static std::string ChatUrlOf(const S_LlmProvider& provider)
+	{
+		std::string base = RootOf(provider.m_base);
 		if (base.empty())
 			return "";
 		bool v1 = base.size() >= 3 && base.compare(base.size() - 3, 3, "/v1") == 0;
-		if (m_format == 1)
+		if (provider.m_format == 1)
 			return base + (v1 ? "/messages" : "/v1/messages");
 		return base + (v1 ? "/chat/completions" : "/v1/chat/completions");
 	}
 
-	std::string C_Llm::ModelsUrl() const
+	static std::string ModelsUrlOf(const S_LlmProvider& provider)
 	{
-		std::string base = Root();
+		std::string base = RootOf(provider.m_base);
 		if (base.empty())
 			return "";
 		bool v1 = base.size() >= 3 && base.compare(base.size() - 3, 3, "/v1") == 0;
 		return base + (v1 ? "/models" : "/v1/models");
 	}
 
-	std::vector<std::string> C_Llm::Headers() const
+	static std::vector<std::string> HeadersOf(const S_LlmProvider& provider)
 	{
 		std::vector<std::string> out;
-		std::string key = Trimmed(m_key);
-		if (m_format == 1)
+		std::string key = Trimmed(provider.m_key);
+		if (provider.m_format == 1)
 		{
 			if (!key.empty())
 				out.push_back("x-api-key: " + key);
@@ -317,7 +500,7 @@ namespace AvirA
 		return out;
 	}
 
-	std::string C_Llm::BuildPayload(const std::string& model, const std::string& system, const std::string& user, bool stream, const std::string& image_data_uri) const
+	static std::string BuildPayloadOf(const S_LlmProvider& provider, const std::string& model, const std::string& system, const std::string& user, bool stream, const std::string& image_data_uri)
 	{
 		C_Json body = C_Json::MakeDict();
 		body.Set("model", model);
@@ -325,7 +508,7 @@ namespace AvirA
 		body.Set("temperature", 0.8);
 		bool has_image = !image_data_uri.empty();
 		C_Json messages = C_Json::MakeList();
-		if (m_format == 1)
+		if (provider.m_format == 1)
 		{
 			body.Set("system", system);
 			C_Json item = C_Json::MakeDict();
@@ -391,22 +574,18 @@ namespace AvirA
 		return body.Dump();
 	}
 
-	bool C_Llm::ChatModel(const std::string& model, const std::string& system, const std::string& user, const std::string& image_data_uri, std::string& out, std::string& error, int attempts)
+	bool C_Llm::ChatModel(const S_LlmProvider& provider, const std::string& model, const std::string& system, const std::string& user, const std::string& image_data_uri, std::string& out, std::string& error, int attempts)
 	{
 		out.clear();
 		error.clear();
-		int format = 0;
-		{
-			std::lock_guard<std::mutex> guard(m_lock);
-			format = m_format;
-		}
-		if (Root().empty())
+		int format = provider.m_format;
+		if (RootOf(provider.m_base).empty())
 		{
 			error = "Base url is empty";
 			return false;
 		}
-		std::string url = ChatUrl();
-		std::vector<std::string> head = Headers();
+		std::string url = ChatUrlOf(provider);
+		std::vector<std::string> head = HeadersOf(provider);
 		bool stream = true;
 		std::string last_error;
 		int wait_ms = 0;
@@ -431,7 +610,7 @@ namespace AvirA
 				}
 				sse.erase(0, at);
 			};
-			S_HttpResult result = m_http.PostJsonStream(url, BuildPayload(model, system, user, stream, image_data_uri), head, on_chunk);
+			S_HttpResult result = m_http.PostJsonStream(url, BuildPayloadOf(provider, model, system, user, stream, image_data_uri), head, on_chunk);
 			if (!result.m_ok)
 			{
 				last_error = model + ": " + ErrorBody(result);
@@ -519,14 +698,12 @@ namespace AvirA
 		error.clear();
 		if (used_model)
 			used_model->clear();
+		S_LlmProvider provider = ActiveProviderCopy();
 		std::vector<std::string> enabled;
+		for (size_t i = 0; i < provider.m_models.size(); i++)
 		{
-			std::lock_guard<std::mutex> guard(m_lock);
-			for (size_t i = 0; i < m_models.size(); i++)
-			{
-				if (m_models[i].m_on)
-					enabled.push_back(m_models[i].m_name);
-			}
+			if (provider.m_models[i].m_on)
+				enabled.push_back(provider.m_models[i].m_name);
 		}
 		if (enabled.empty())
 		{
@@ -538,7 +715,7 @@ namespace AvirA
 		for (size_t n = 0; n < enabled.size(); n++)
 		{
 			std::string model = enabled[(start + n) % enabled.size()];
-			if (ChatModel(model, system, user, image_data_uri, out, error, 3))
+			if (ChatModel(provider, model, system, user, image_data_uri, out, error, 3))
 			{
 				CountReq(true, out.size());
 				if (used_model)
@@ -554,9 +731,88 @@ namespace AvirA
 	{
 		out.clear();
 		error.clear();
-		bool ok = ChatModel(model, system, user, image_data_uri, out, error, 2);
+		S_LlmProvider provider = ActiveProviderCopy();
+		bool ok = ChatModel(provider, model, system, user, image_data_uri, out, error, 2);
 		CountReq(ok, ok ? out.size() : 0);
 		return ok;
+	}
+
+	bool C_Llm::Transcribe(const std::string& bytes, std::string& out, std::string& error)
+	{
+		return TranscribeEx(bytes, "audio/ogg", "voice-message.ogg", "whisper-1", "", "", out, error);
+	}
+
+	bool C_Llm::TranscribeEx(const std::string& bytes, const std::string& mime, const std::string& filename, const std::string& model, const std::string& language, const std::string& prompt, std::string& out, std::string& error)
+	{
+		out.clear();
+		error.clear();
+		if (bytes.empty())
+		{
+			error = "transcribe: empty audio";
+			return false;
+		}
+		S_LlmProvider provider = ActiveProviderCopy();
+		if (RootOf(provider.m_base).empty())
+		{
+			error = "Base url is empty";
+			return false;
+		}
+		std::string clean_mime = mime.empty() ? "audio/ogg" : mime;
+		std::string clean_name = filename.empty() ? "voice-message.ogg" : filename;
+		std::string clean_model = model.empty() ? "whisper-1" : model;
+		if (clean_model == "whisper-1")
+		{
+			if (provider.m_base.find("groq.com") != std::string::npos)
+				clean_model = "whisper-large-v3-turbo";
+			else if (provider.m_base.find("openrouter.ai") != std::string::npos)
+				clean_model = "openai/whisper-1";
+		}
+		std::string boundary = "AvirA" + FormatU64(NowSeconds()) + FormatU64(NowMillis() % 1000000);
+		std::string body;
+		body += "--" + boundary + "\r\n";
+		body += "Content-Disposition: form-data; name=\"file\"; filename=\"" + clean_name + "\"\r\n";
+		body += "Content-Type: " + clean_mime + "\r\n\r\n";
+		body += bytes;
+		body += "\r\n";
+		body += "--" + boundary + "\r\n";
+		body += "Content-Disposition: form-data; name=\"model\"\r\n\r\n";
+		body += clean_model + "\r\n";
+		if (!language.empty() && language != "auto")
+		{
+			body += "--" + boundary + "\r\n";
+			body += "Content-Disposition: form-data; name=\"language\"\r\n\r\n";
+			body += language + "\r\n";
+		}
+		if (!prompt.empty())
+		{
+			body += "--" + boundary + "\r\n";
+			body += "Content-Disposition: form-data; name=\"prompt\"\r\n\r\n";
+			body += prompt + "\r\n";
+		}
+		body += "--" + boundary + "\r\n";
+		body += "Content-Disposition: form-data; name=\"response_format\"\r\n\r\n";
+		body += "json\r\n";
+		body += "--" + boundary + "--\r\n";
+		S_HttpResult result = m_http.PostRawFull(AudioUrlOf(provider), body, "multipart/form-data; boundary=" + boundary, HeadersOf(provider));
+		if (!result.m_ok)
+		{
+			error = "transcribe: " + (result.m_error.empty() ? ErrorBody(result) : result.m_error);
+			if (result.m_status == 401) error += " (invalid speech API key)";
+			else if (result.m_status == 402) error += " (speech provider requires paid audio credit)";
+			else if (result.m_status == 404) error += " (speech model or endpoint not found)";
+			CountReq(false, 0);
+			return false;
+		}
+		C_Json answer = C_Json::Parse(result.m_body);
+		out = Trimmed(answer.GetText("text"));
+		if (out.empty())
+		{
+			error = "transcribe: empty result";
+			CountReq(false, 0);
+			return false;
+		}
+		CountReq(true, out.size());
+		return true;
 	}
 
 	bool C_Llm::Test(std::string& status)
@@ -579,12 +835,13 @@ namespace AvirA
 	{
 		out.clear();
 		error.clear();
-		if (Root().empty())
+		S_LlmProvider provider = ActiveProviderCopy();
+		if (RootOf(provider.m_base).empty())
 		{
 			error = "Base url is empty";
 			return false;
 		}
-		S_HttpResult result = m_http.GetHeaders(ModelsUrl(), Headers());
+		S_HttpResult result = m_http.GetHeaders(ModelsUrlOf(provider), HeadersOf(provider));
 		if (!result.m_ok)
 		{
 			error = ErrorBody(result);

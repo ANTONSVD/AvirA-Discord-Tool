@@ -5,8 +5,10 @@
 namespace AvirA
 {
 	extern ImFont* g_font_title;
+	extern ImFont* g_font_section;
 	extern ImFont* g_font_small;
 	extern ImFont* g_font_mono;
+	extern ImTextureID g_logo_texture;
 
 	class C_Theme
 	{

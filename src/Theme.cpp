@@ -4,12 +4,14 @@
 namespace AvirA
 {
 	ImFont* g_font_title = nullptr;
+	ImFont* g_font_section = nullptr;
 	ImFont* g_font_small = nullptr;
 	ImFont* g_font_mono = nullptr;
+	ImTextureID g_logo_texture = 0;
 
-	float C_Theme::m_accent_r = 0.898f;
-	float C_Theme::m_accent_g = 0.283f;
-	float C_Theme::m_accent_b = 0.302f;
+	float C_Theme::m_accent_r = 0.878f;
+	float C_Theme::m_accent_g = 0.627f;
+	float C_Theme::m_accent_b = 0.294f;
 
 	static ImVec4 C(float r, float g, float b, float a = 1.0f)
 	{
@@ -19,62 +21,63 @@ namespace AvirA
 	void C_Theme::Apply()
 	{
 		ImGuiStyle& style = ImGui::GetStyle();
-		style.WindowRounding = 10.0f;
-		style.ChildRounding = 6.0f;
-		style.FrameRounding = 5.0f;
-		style.GrabRounding = 5.0f;
-		style.PopupRounding = 8.0f;
-		style.ScrollbarRounding = 6.0f;
-		style.TabRounding = 5.0f;
+		style.WindowRounding = 6.0f;
+		style.ChildRounding = 5.0f;
+		style.FrameRounding = 4.0f;
+		style.GrabRounding = 4.0f;
+		style.PopupRounding = 6.0f;
+		style.ScrollbarRounding = 4.0f;
+		style.TabRounding = 4.0f;
 		style.WindowBorderSize = 0.0f;
 		style.ChildBorderSize = 1.0f;
 		style.FrameBorderSize = 1.0f;
-		style.WindowPadding = ImVec2(12, 10);
-		style.FramePadding = ImVec2(10, 7);
-		style.ItemSpacing = ImVec2(10, 8);
-		style.ItemInnerSpacing = ImVec2(8, 6);
-		style.ScrollbarSize = 9.0f;
-		style.GrabMinSize = 12.0f;
+		style.WindowPadding = ImVec2(0, 0);
+		style.FramePadding = ImVec2(9, 6);
+		style.ItemSpacing = ImVec2(8, 7);
+		style.ItemInnerSpacing = ImVec2(6, 4);
+		style.ScrollbarSize = 8.0f;
+		style.GrabMinSize = 10.0f;
+		style.CellPadding = ImVec2(10, 7);
 		ImVec4* colors = style.Colors;
-		colors[ImGuiCol_Text] = C(1, 1, 1, 1);
-		colors[ImGuiCol_TextDisabled] = C(1, 1, 1, 0.40f);
-		colors[ImGuiCol_WindowBg] = C(0.052f, 0.048f, 0.075f);
-		colors[ImGuiCol_ChildBg] = C(0.085f, 0.080f, 0.118f);
-		colors[ImGuiCol_PopupBg] = C(0.075f, 0.070f, 0.105f, 0.99f);
-		colors[ImGuiCol_Border] = C(1, 1, 1, 0.09f);
+		colors[ImGuiCol_Text] = C(0.902f, 0.910f, 0.922f);
+		colors[ImGuiCol_TextDisabled] = C(0.435f, 0.463f, 0.502f);
+		colors[ImGuiCol_WindowBg] = C(0.047f, 0.051f, 0.059f);
+		colors[ImGuiCol_ChildBg] = C(0.078f, 0.086f, 0.102f);
+		colors[ImGuiCol_PopupBg] = C(0.086f, 0.094f, 0.110f, 1.0f);
+		colors[ImGuiCol_Border] = C(0.149f, 0.165f, 0.188f);
 		colors[ImGuiCol_BorderShadow] = C(0, 0, 0, 0);
-		colors[ImGuiCol_FrameBg] = C(0.065f, 0.060f, 0.095f);
-		colors[ImGuiCol_FrameBgHovered] = C(0.085f, 0.080f, 0.120f);
-		colors[ImGuiCol_FrameBgActive] = C(0.105f, 0.098f, 0.150f);
-		colors[ImGuiCol_TitleBg] = C(0.052f, 0.048f, 0.075f);
-		colors[ImGuiCol_TitleBgActive] = C(0.065f, 0.060f, 0.092f);
-		colors[ImGuiCol_TitleBgCollapsed] = C(0.052f, 0.048f, 0.075f);
-		colors[ImGuiCol_MenuBarBg] = C(0.065f, 0.060f, 0.092f);
+		colors[ImGuiCol_FrameBg] = C(0.059f, 0.067f, 0.078f);
+		colors[ImGuiCol_FrameBgHovered] = C(0.075f, 0.086f, 0.102f);
+		colors[ImGuiCol_FrameBgActive] = C(0.075f, 0.086f, 0.102f);
+		colors[ImGuiCol_TitleBg] = C(0.059f, 0.063f, 0.075f);
+		colors[ImGuiCol_TitleBgActive] = C(0.059f, 0.063f, 0.075f);
+		colors[ImGuiCol_TitleBgCollapsed] = C(0.059f, 0.063f, 0.075f);
+		colors[ImGuiCol_MenuBarBg] = C(0.059f, 0.063f, 0.075f);
 		colors[ImGuiCol_ScrollbarBg] = C(0, 0, 0, 0);
-		colors[ImGuiCol_ScrollbarGrab] = C(0.17f, 0.16f, 0.24f);
-		colors[ImGuiCol_ScrollbarGrabHovered] = C(0.24f, 0.23f, 0.33f);
-		colors[ImGuiCol_ScrollbarGrabActive] = C(m_accent_r, m_accent_g, m_accent_b);
+		colors[ImGuiCol_ScrollbarGrab] = C(0.169f, 0.188f, 0.216f);
+		colors[ImGuiCol_ScrollbarGrabHovered] = C(0.227f, 0.251f, 0.286f);
+		colors[ImGuiCol_ScrollbarGrabActive] = C(0.310f, 0.341f, 0.376f);
 		colors[ImGuiCol_CheckMark] = C(m_accent_r, m_accent_g, m_accent_b);
-		colors[ImGuiCol_SliderGrab] = C(m_accent_r, m_accent_g, m_accent_b, 0.95f);
-		colors[ImGuiCol_SliderGrabActive] = C(m_accent_r + 0.08f, m_accent_g + 0.08f, m_accent_b + 0.08f);
-		colors[ImGuiCol_Button] = C(0.115f, 0.105f, 0.175f);
-		colors[ImGuiCol_ButtonHovered] = C(0.155f, 0.142f, 0.230f);
-		colors[ImGuiCol_ButtonActive] = C(m_accent_r, m_accent_g, m_accent_b, 0.9f);
-		colors[ImGuiCol_Header] = C(0.095f, 0.090f, 0.135f);
-		colors[ImGuiCol_HeaderHovered] = C(0.14f, 0.132f, 0.20f);
-		colors[ImGuiCol_HeaderActive] = C(0.17f, 0.16f, 0.24f);
-		colors[ImGuiCol_Tab] = C(0.085f, 0.080f, 0.118f);
-		colors[ImGuiCol_TabHovered] = C(m_accent_r, m_accent_g, m_accent_b, 0.30f);
-		colors[ImGuiCol_TabActive] = C(m_accent_r, m_accent_g, m_accent_b, 0.85f);
-		colors[ImGuiCol_TabUnfocused] = C(0.085f, 0.080f, 0.118f);
-		colors[ImGuiCol_TabUnfocusedActive] = C(0.14f, 0.132f, 0.20f);
-		colors[ImGuiCol_Separator] = C(1, 1, 1, 0.09f);
+		colors[ImGuiCol_SliderGrab] = C(m_accent_r, m_accent_g, m_accent_b);
+		colors[ImGuiCol_SliderGrabActive] = C(0.941f, 0.714f, 0.392f);
+		colors[ImGuiCol_Button] = C(0.102f, 0.114f, 0.133f);
+		colors[ImGuiCol_ButtonHovered] = C(0.125f, 0.141f, 0.165f);
+		colors[ImGuiCol_ButtonActive] = C(0.110f, 0.122f, 0.141f);
+		colors[ImGuiCol_Header] = C(0.106f, 0.118f, 0.137f);
+		colors[ImGuiCol_HeaderHovered] = C(0.125f, 0.141f, 0.165f);
+		colors[ImGuiCol_HeaderActive] = C(0.110f, 0.122f, 0.141f);
+		colors[ImGuiCol_Tab] = C(0.106f, 0.118f, 0.137f);
+		colors[ImGuiCol_TabHovered] = C(0.125f, 0.141f, 0.165f);
+		colors[ImGuiCol_TabActive] = C(0.106f, 0.118f, 0.137f);
+		colors[ImGuiCol_TabUnfocused] = C(0.106f, 0.118f, 0.137f);
+		colors[ImGuiCol_TabUnfocusedActive] = C(0.106f, 0.118f, 0.137f);
+		colors[ImGuiCol_Separator] = C(0.149f, 0.165f, 0.188f);
 		colors[ImGuiCol_SeparatorHovered] = C(m_accent_r, m_accent_g, m_accent_b, 0.6f);
 		colors[ImGuiCol_SeparatorActive] = C(m_accent_r, m_accent_g, m_accent_b);
 		colors[ImGuiCol_PlotHistogram] = C(m_accent_r, m_accent_g, m_accent_b);
 		colors[ImGuiCol_NavHighlight] = C(m_accent_r, m_accent_g, m_accent_b, 0.6f);
-		colors[ImGuiCol_TableHeaderBg] = C(0.075f, 0.070f, 0.105f);
-		colors[ImGuiCol_TableBorderLight] = C(1, 1, 1, 0.07f);
+		colors[ImGuiCol_TableHeaderBg] = C(0.067f, 0.075f, 0.090f);
+		colors[ImGuiCol_TableBorderLight] = C(0.149f, 0.165f, 0.188f, 0.7f);
 	}
 
 	unsigned C_Theme::AccentU32(float alpha)

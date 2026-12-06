@@ -1,9 +1,12 @@
 #pragma once
 #include "Store.hpp"
+#include "S2t.hpp"
 #include "Checker.hpp"
 #include "Nicks.hpp"
 #include "imgui.h"
 #include <memory>
+#include <functional>
+#include <condition_variable>
 
 namespace AvirA
 {
@@ -16,6 +19,40 @@ namespace AvirA
 
 	private:
 		void DrawTopBar();
+		void DrawUi();
+		void DrawUiHeader();
+		void DrawUiSidebar();
+		void DrawUiPalette();
+		void DrawUiOverview();
+		void DrawUiTracker();
+		void DrawUiSnipe();
+		void DrawUiSender();
+		void DrawUiAuto();
+		void DrawUiAutoOverview();
+		void DrawUiAutoProvider();
+		void DrawUiAutoBehavior();
+		void DrawUiAutoDelivery();
+		void DrawUiAutoActivity();
+		void DrawUiTyping();
+		void DrawUiS2t();
+		void StartS2t();
+		void DrawUiWebhooks();
+		void DrawUiWebhooksSend();
+		void DrawUiWebhooksSaved();
+		void DrawUiWebhooksMessage();
+		void DrawUiWebhooksEmbed();
+		void DrawUiWebhooksFile();
+		void DrawUiWebhooksJson();
+		void DrawUiWebhooksManage();
+		void DrawUiWebhookPicker(const char* id);
+		void DrawUiWebhookRail();
+		void DrawUiCleaner();
+		void DrawUiChecker();
+		void CheckAllTokens();
+		void DrawUiRaid();
+		void DrawUiVoice();
+		void DrawUiServer();
+		void DrawUiSettings();
 		void DrawHeaderBar();
 		void DrawFooterBar();
 		void DrawResizeGrip();
@@ -45,7 +82,10 @@ namespace AvirA
 		bool PickSingleFile(std::string& out);
 		void RefreshSender();
 		void RefreshSenderChannels(size_t index);
-		void RefreshAllSenderChannels();
+		void RefreshAllSenderChannels(bool favorites_only = false);
+		void SpawnBackground(std::function<void()> job);
+		void FinishBackground();
+		void WaitBackground();
 		void SendSpam();
 		void SendSpamWith(const std::string& text);
 		void SendPoll();
@@ -54,14 +94,46 @@ namespace AvirA
 		void RefreshCleaner();
 		void DeleteCleaner();
 		void LoadDMs();
+		void SyncRspProvider();
 
 		std::vector<S_Channel> FlatChannels();
 		std::vector<S_Channel> CleanerChannels();
 
 		C_Store m_store;
+		C_S2t m_s2t;
+		S_S2tConfig m_s2t_cfg;
+		char m_s2t_prompt[1024] = {};
+		char m_s2t_device[512] = {};
+		char m_s2t_manual[64] = {};
+		char m_s2t_llm_model[128] = {};
+		char m_s2t_language[16] = {};
+		char m_s2t_stt_model[64] = {};
+		char m_s2t_account[128] = {};
+		std::vector<std::pair<std::string, std::string>> m_s2t_devices;
+		bool m_s2t_devices_loaded = false;
+		bool m_s2t_bind_wait = false;
+		int m_s2t_bind_modifier = 0;
+		bool m_s2t_auto_done = false;
 		int m_tab = 0;
 		bool m_ready = false;
 		u64 m_boot = 0;
+		bool m_ui_palette = false;
+		bool m_ui_focus_search = false;
+		bool m_ui_reset_scroll = false;
+		char m_ui_search[128] = {};
+		int m_ui_search_index = 0;
+		int m_ui_sender_tab = 0;
+		int m_ui_auto_tab = 0;
+		int m_ui_auto_activity = 0;
+		int m_ui_raid_tab = 0;
+		int m_ui_voice_tab = 1;
+		int m_ui_server_tab = 0;
+		int m_ui_settings_tab = 0;
+		int m_ui_webhooks_tab = 0;
+		int m_ui_cleaner_tab = 0;
+		bool m_ui_key_visible = false;
+		std::string m_ui_test_status;
+		bool m_ui_test_busy = false;
 
 		char m_token_edit[512] = {};
 		char m_send_token[512] = {};
@@ -91,8 +163,11 @@ namespace AvirA
 		bool m_rsp_judge_on = false;
 		char m_rsp_judge_model[128] = {};
 		bool m_rsp_vision_on = false;
+		bool m_rsp_voice_on = true;
 		int m_rsp_fx = 0;
 		bool m_rsp_voice_reply = false;
+		bool m_rsp_ref_reply = true;
+		bool m_rsp_batch_on = true;
 		int m_send_fx = 0;
 		int m_send_zalgo = 5;
 		bool m_snipe_on = true;
@@ -140,6 +215,8 @@ namespace AvirA
 		int m_dump_guild_index = 0;
 		int m_dump_pages = 3;
 		int m_dump_msgs = 100;
+		bool m_dump_all = false;
+		std::atomic<bool> m_dump_cancel = false;
 		bool m_dump_busy = false;
 		std::string m_dump_status;
 		std::string m_dump_path;
@@ -167,7 +244,7 @@ namespace AvirA
 		std::string m_cfg_status;
 		bool m_cfg_busy = false;
 		ImVec2 m_win_pos = ImVec2(60, 40);
-		ImVec2 m_win_size = ImVec2(1020, 680);
+		ImVec2 m_win_size = ImVec2(1280, 882);
 		std::string m_raid_account;
 		std::string m_voice_account;
 		std::string m_server_account;
@@ -178,18 +255,21 @@ namespace AvirA
 		bool m_rsp_mention_me = true;
 		bool m_rsp_typing = true;
 		int m_rsp_format = 0;
+		int m_rsp_provider = 0;
+		char m_rsp_provider_name[64] = {};
 		char m_rsp_base[256] = {};
 		char m_rsp_key[256] = {};
 		bool m_rsp_show_key = false;
 		char m_rsp_model[128] = {};
 		char m_rsp_prompt[4096] = {};
+		bool m_rsp_prompt_from_xiv = false;
 		char m_rsp_keyword[128] = {};
 		std::string m_rsp_test;
 		bool m_rsp_test_busy = false;
 		std::vector<std::string> m_rsp_found;
 		std::string m_rsp_fetch_error;
 		bool m_rsp_fetch_busy = false;
-		bool m_rsp_busy = false;
+		std::atomic<bool> m_rsp_busy = false;
 		std::vector<S_Channel> m_dm_channels;
 		bool m_dm_loaded = false;
 		bool m_dm_busy = false;
@@ -235,6 +315,7 @@ namespace AvirA
 		std::string m_wh_del_error;
 		S_HookInfo m_wh_info;
 		bool m_wh_info_ok = false;
+		std::string m_wh_info_error;
 		S_HookMessage m_wh_view;
 		bool m_wh_view_ok = false;
 
@@ -249,11 +330,11 @@ namespace AvirA
 		std::string m_auto_tab;
 
 		int m_track_interval = 20;
-		bool m_track_busy = false;
+		std::atomic<bool> m_track_busy = false;
 		int m_auto_interval = 12;
 		int m_typing_interval = 8;
 		std::string m_typing_hint;
-		float m_accent[3] = { 0.898f, 0.283f, 0.302f };
+		float m_accent[3] = { 0.878f, 0.627f, 0.294f };
 		bool m_spam_mode = false;
 		int m_spam_count = 5;
 		int m_spam_delay = 1500;
@@ -261,13 +342,16 @@ namespace AvirA
 		int m_spam_threads = 1;
 		int m_sender_del_count = 10;
 		int m_auto_del_index = 0;
-		bool m_auto_busy = false;
+		std::atomic<bool> m_auto_busy = false;
 		bool m_auto_emoji_busy = false;
 		int m_auto_emoji_guild = 0;
 		std::vector<S_GuildEmoji> m_auto_emojis;
 		bool m_store_dirty = false;
 		u64 m_last_save = 0;
 		bool m_clean_resolve = true;
+		bool m_ui_clean_dry = true;
+		bool m_ui_clean_confirm = true;
+		bool m_ui_clean_armed = false;
 		std::string m_clean_guild_id = "all";
 		std::string m_clean_channel_id = "all";
 		int m_account_index = 0;
@@ -286,7 +370,12 @@ namespace AvirA
 		std::atomic<int> m_clean_done = 0;
 		bool m_clean_busy = false;
 		bool m_clean_deleting = false;
-		bool m_sender_loading_all = false;
+		std::atomic<bool> m_sender_loading_all = false;
+		std::mutex m_bg_lock;
+		std::condition_variable m_bg_cv;
+		int m_bg_jobs = 0;
+		bool m_sender_auto_tried = false;
+		bool m_sender_channels_auto_tried = false;
 		S_CleanFilter m_filter;
 		int m_clean_guild_index = 0;
 		int m_clean_channel_index = 0;
@@ -304,6 +393,7 @@ namespace AvirA
 
 		C_Checker m_checker;
 		char m_check_add[512] = {};
+		bool m_ui_check_show = false;
 		std::string m_check_error;
 		bool m_check_busy = false;
 		std::atomic<int> m_check_done = 0;

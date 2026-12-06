@@ -192,9 +192,29 @@ namespace AvirA
 	bool C_Gateway::OtherVoice(std::string& user, std::string& channel) const
 	{
 		std::lock_guard<std::mutex> guard(m_lock);
-		user = m_other_user;
-		channel = m_other_channel;
-		return !channel.empty();
+		for (auto it = m_voice_users.begin(); it != m_voice_users.end(); ++it)
+		{
+			if (it->first == m_self || it->second.empty())
+				continue;
+			user = it->first;
+			channel = it->second;
+			return true;
+		}
+		user.clear();
+		channel.clear();
+		return false;
+	}
+
+	bool C_Gateway::VoiceUsers(const std::string& channel, std::vector<std::string>& users) const
+	{
+		std::lock_guard<std::mutex> guard(m_lock);
+		users.clear();
+		for (auto it = m_voice_users.begin(); it != m_voice_users.end(); ++it)
+		{
+			if (it->first != m_self && it->second == channel)
+				users.push_back(it->first);
+		}
+		return !users.empty();
 	}
 
 	std::string C_Gateway::SelfId() const
@@ -387,6 +407,11 @@ namespace AvirA
 					{
 						std::lock_guard<std::mutex> guard(m_lock);
 						m_self = id;
+						m_voice_users.clear();
+						m_other_user.clear();
+						m_other_channel.clear();
+						m_self_guild.clear();
+						m_self_channel.clear();
 					}
 				}
 				else if (kind == "VOICE_STATE_UPDATE")
@@ -394,13 +419,21 @@ namespace AvirA
 					std::string user = data->GetText("user_id");
 					std::string chan = data->GetText("channel_id");
 					std::lock_guard<std::mutex> guard(m_lock);
-					if (!user.empty() && user == m_self)
+					if (user.empty())
+					{
+					}
+					else if (user == m_self)
 					{
 						m_self_guild = data->GetText("guild_id");
 						m_self_channel = chan;
 					}
-					else if (!user.empty() && !chan.empty())
+					else if (chan.empty())
 					{
+						m_voice_users.erase(user);
+					}
+					else
+					{
+						m_voice_users[user] = chan;
 						m_other_user = user;
 						m_other_channel = chan;
 					}
@@ -447,6 +480,28 @@ namespace AvirA
 					{
 						for (size_t i = 0; i < list->m_list.size(); i++)
 							EmitNode(list->m_list[i], m_presence);
+					}
+					const C_Json* voices = data->Find("voice_states");
+					if (voices && voices->m_type == E_JsonType::List)
+					{
+						std::string guild = data->GetText("id");
+						std::lock_guard<std::mutex> guard(m_lock);
+						for (size_t i = 0; i < voices->m_list.size(); i++)
+						{
+							std::string user = voices->m_list[i].GetText("user_id");
+							std::string chan = voices->m_list[i].GetText("channel_id");
+							if (user.empty())
+								continue;
+							if (user == m_self && !m_self.empty())
+							{
+								m_self_guild = guild;
+								m_self_channel = chan;
+							}
+							else if (chan.empty())
+								m_voice_users.erase(user);
+							else
+								m_voice_users[user] = chan;
+						}
 					}
 				}
 				else if (kind == "PRESENCE_UPDATE")

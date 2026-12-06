@@ -1,5 +1,6 @@
 #pragma once
 #include "AvirA.hpp"
+#include <vector>
 
 namespace AvirA
 {
@@ -15,7 +16,13 @@ namespace AvirA
 			FxSmallCaps,
 			FxStrike,
 			FxUnderline,
-			FxZalgo
+			FxZalgo,
+			FxBoldItalic,
+			FxWide,
+			FxBubble,
+			FxFlipped,
+			FxSpoiler,
+			FxCount
 		};
 
 		inline size_t Utf8Size(unsigned char c)
@@ -125,8 +132,109 @@ namespace AvirA
 			}
 		}
 
+		inline const char* FlipChar(char c)
+		{
+			if (c >= 'A' && c <= 'Z')
+				c = (char)(c - 'A' + 'a');
+			switch (c)
+			{
+			case 'a': return "\xC9\x90";
+			case 'b': return "q";
+			case 'c': return "\xC9\x94";
+			case 'd': return "p";
+			case 'e': return "\xC7\x9D";
+			case 'f': return "\xC9\x9F";
+			case 'g': return "\xC6\x83";
+			case 'h': return "\xC9\xA5";
+			case 'i': return "\xE1\xB4\x89";
+			case 'j': return "\xC9\xBE";
+			case 'k': return "\xCA\x9E";
+			case 'l': return "l";
+			case 'm': return "\xC9\xAF";
+			case 'n': return "u";
+			case 'o': return "o";
+			case 'p': return "d";
+			case 'q': return "b";
+			case 'r': return "\xC9\xB9";
+			case 's': return "s";
+			case 't': return "\xCA\x87";
+			case 'u': return "n";
+			case 'v': return "\xCA\x8C";
+			case 'w': return "\xCA\x8D";
+			case 'x': return "x";
+			case 'y': return "\xCA\x8E";
+			case 'z': return "z";
+			case '1': return "\xC6\x96";
+			case '?': return "\xC2\xBF";
+			case '!': return "\xC2\xA1";
+			case '.': return "\xCB\x99";
+			default: return nullptr;
+			}
+		}
+
+		inline std::string WrapLines(const std::string& text, const char* open, const char* close)
+		{
+			std::string out;
+			size_t start = 0;
+			while (start <= text.size())
+			{
+				size_t nl = text.find('\n', start);
+				std::string line = text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+				if (!line.empty())
+				{
+					out += open;
+					out += line;
+					out += close;
+				}
+				if (nl == std::string::npos)
+					break;
+				out += "\n";
+				start = nl + 1;
+			}
+			return out;
+		}
+
+		inline std::string Markdown(const std::string& text, int mode)
+		{
+			switch (mode)
+			{
+			case FxBold: return WrapLines(text, "**", "**");
+			case FxItalic: return WrapLines(text, "*", "*");
+			case FxStrike: return WrapLines(text, "~~", "~~");
+			case FxUnderline: return WrapLines(text, "__", "__");
+			case FxBoldItalic: return WrapLines(text, "***", "***");
+			case FxSpoiler: return WrapLines(text, "||", "||");
+			case FxMono:
+			{
+				std::string clean = text;
+				for (size_t i = 0; i < clean.size(); i++)
+					if (clean[i] == '`')
+						clean[i] = '\'';
+				return WrapLines(clean, "`", "`");
+			}
+			default: return text;
+			}
+		}
+
 		inline std::string Fancy(const std::string& text, int mode)
 		{
+			if (mode == FxFlipped)
+			{
+				std::vector<std::string> pieces;
+				for (size_t i = 0; i < text.size();)
+				{
+					unsigned char c = (unsigned char)text[i];
+					size_t sz = Utf8Size(c);
+					std::string ch = text.substr(i, sz);
+					i += sz;
+					const char* flip = (sz == 1) ? FlipChar((char)c) : nullptr;
+					pieces.push_back(flip ? std::string(flip) : ch);
+				}
+				std::string out;
+				for (size_t i = pieces.size(); i > 0; i--)
+					out += pieces[i - 1];
+				return out;
+			}
 			std::string out;
 			for (size_t i = 0; i < text.size();)
 			{
@@ -136,61 +244,34 @@ namespace AvirA
 				i += sz;
 				bool ascii_letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 				bool ascii_digit = (c >= '0' && c <= '9');
-				if (mode == FxBold || mode == FxItalic || mode == FxMono)
+				if (mode == FxWide)
 				{
-					if (ascii_letter || ascii_digit)
-					{
-						char base = ToBase((char)c);
-						unsigned cp = 0;
-						if (mode == FxBold)
-						{
-							if (ascii_digit)
-								cp = 0x1D7CE + (unsigned)(c - '0');
-							else if (base == 'A')
-								cp = 0x1D400 + (unsigned)(c - 'A');
-							else
-								cp = 0x1D41A + (unsigned)(c - 'a');
-						}
-						else if (mode == FxItalic)
-						{
-							if (base == 'A')
-								cp = 0x1D434 + (unsigned)(c - 'A');
-							else
-								cp = 0x1D44E + (unsigned)(c - 'a');
-							if ((char)c == 'h')
-							{
-								out += "\xE2\x84\x8E";
-								continue;
-							}
-						}
-						else
-						{
-							if (ascii_digit)
-								cp = 0x1D7F6 + (unsigned)(c - '0');
-							else if (base == 'A')
-								cp = 0x1D670 + (unsigned)(c - 'A');
-							else
-								cp = 0x1D68A + (unsigned)(c - 'a');
-						}
-						out += Utf8FromCode(cp);
-						continue;
-					}
-					out += ch;
+					if (c == ' ')
+						out += "\xE3\x80\x80";
+					else if (c >= 0x21 && c <= 0x7E)
+						out += Utf8FromCode(0xFF01 + (unsigned)(c - 0x21));
+					else
+						out += ch;
+					continue;
+				}
+				if (mode == FxBubble)
+				{
+					if (c >= 'A' && c <= 'Z')
+						out += Utf8FromCode(0x24B6 + (unsigned)(c - 'A'));
+					else if (c >= 'a' && c <= 'z')
+						out += Utf8FromCode(0x24D0 + (unsigned)(c - 'a'));
+					else if (c == '0')
+						out += Utf8FromCode(0x24EA);
+					else if (c >= '1' && c <= '9')
+						out += Utf8FromCode(0x2460 + (unsigned)(c - '1'));
+					else
+						out += ch;
 					continue;
 				}
 				if (mode == FxSmallCaps && ascii_letter && c >= 'a' && c <= 'z')
 				{
 					const char* sc = SmallCap((char)c);
-					if (sc)
-						out += sc;
-					else
-						out += ch;
-					continue;
-				}
-				if (mode == FxStrike || mode == FxUnderline)
-				{
-					out += ch;
-					out += mode == FxStrike ? "\xCC\xB6" : "\xCC\xB2";
+					out += sc ? sc : ch;
 					continue;
 				}
 				out += ch;
@@ -228,6 +309,8 @@ namespace AvirA
 		{
 			if (text.empty())
 				return text;
+			if (fx <= FxNone || fx >= FxCount)
+				return text;
 			switch (fx)
 			{
 			case FxGhost:
@@ -235,9 +318,15 @@ namespace AvirA
 			case FxBold:
 			case FxItalic:
 			case FxMono:
-			case FxSmallCaps:
 			case FxStrike:
 			case FxUnderline:
+			case FxBoldItalic:
+			case FxSpoiler:
+				return Markdown(text, fx);
+			case FxSmallCaps:
+			case FxWide:
+			case FxBubble:
+			case FxFlipped:
 				return Fancy(text, fx);
 			case FxZalgo:
 				return Zalgo(text, zalgo_intensity < 1 ? 1 : (zalgo_intensity > 10 ? 10 : zalgo_intensity));
@@ -248,10 +337,15 @@ namespace AvirA
 
 		inline const char* Name(int fx)
 		{
-			const char* names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo" };
-			if (fx < 0 || fx > 8)
+			static const char* names[] = { "Text fx: none", "Text fx: ghost", "Text fx: bold", "Text fx: italic", "Text fx: mono", "Text fx: small caps", "Text fx: strikethrough", "Text fx: underline", "Text fx: zalgo", "Text fx: bold italic", "Text fx: wide", "Text fx: bubble", "Text fx: flipped", "Text fx: spoiler" };
+			if (fx < 0 || fx >= FxCount)
 				return names[0];
 			return names[fx];
+		}
+
+		inline int Count()
+		{
+			return (int)FxCount;
 		}
 	}
 }

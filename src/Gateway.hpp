@@ -3,6 +3,7 @@
 #include "Json.hpp"
 #include "Discord.hpp"
 #include <functional>
+#include <unordered_map>
 
 namespace AvirA
 {
@@ -30,6 +31,7 @@ namespace AvirA
 		bool SendPresence(int type, const std::string& name);
 		bool SelfVoice(std::string& guild, std::string& channel);
 		bool OtherVoice(std::string& user, std::string& channel) const;
+		bool VoiceUsers(const std::string& channel, std::vector<std::string>& users) const;
 		std::string SelfId() const;
 		void Start();
 		void Stop();
@@ -48,6 +50,7 @@ namespace AvirA
 		std::string m_self_channel;
 		std::string m_other_user;
 		std::string m_other_channel;
+		std::unordered_map<std::string, std::string> m_voice_users;
 		PresenceFn m_presence;
 		ChunkFn m_chunk;
 		EventFn m_event;

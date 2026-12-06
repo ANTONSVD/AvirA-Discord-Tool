@@ -18,6 +18,26 @@ namespace AvirA
 		return session;
 	}
 
+	static bool IsDiscordHost(const std::string& host)
+	{
+		std::string name = host;
+		for (size_t i = 0; i < name.size(); i++)
+		{
+			if (name[i] >= 'A' && name[i] <= 'Z')
+				name[i] = (char)(name[i] - 'A' + 'a');
+		}
+		const char* tails[] = { "discord.com", "discordapp.com", "discordapp.net", "discord.gg" };
+		for (size_t i = 0; i < 4; i++)
+		{
+			std::string tail = tails[i];
+			if (name == tail)
+				return true;
+			if (name.size() > tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0 && name[name.size() - tail.size() - 1] == '.')
+				return true;
+		}
+		return false;
+	}
+
 	C_Http::C_Http()
 	{
 		m_state = std::make_shared<S_HttpSession>();
@@ -195,6 +215,11 @@ namespace AvirA
 		return Request("POST", url, body, "multipart/form-data; boundary=" + boundary, {});
 	}
 
+	S_HttpResult C_Http::PostRawFull(const std::string& url, const std::string& body, const std::string& content, const std::vector<std::string>& headers)
+	{
+		return RequestEx("POST", url, body, content, {}, headers);
+	}
+
 	bool C_Http::GetFull(const std::string& url, std::string& body, std::string& mime)
 	{
 		std::string found;
@@ -278,23 +303,26 @@ namespace AvirA
 		WinHttpSetTimeouts(request, 15000, 15000, 60000, m_recv_timeout);
 		std::wstring headers = L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36\r\n";
 		headers += L"Accept-Language: en-US,en;q=0.9\r\n";
-		headers += L"Origin: https://discord.com\r\n";
 		if (!m_token.empty())
 		{
 			std::string auth = "Authorization: " + m_token + "\r\n";
 			headers += std::wstring(auth.begin(), auth.end());
 		}
-		if (!m_referer.empty())
+		if (IsDiscordHost(host_narrow))
 		{
-			std::string referer = "Referer: " + m_referer + "\r\n";
-			headers += std::wstring(referer.begin(), referer.end());
-		}
-		else
-			headers += L"Referer: https://discord.com/channels/@me\r\n";
-		if (!m_title.empty())
-		{
-			std::string title = "X-Title: " + m_title + "\r\n";
-			headers += std::wstring(title.begin(), title.end());
+			headers += L"Origin: https://discord.com\r\n";
+			if (!m_referer.empty())
+			{
+				std::string referer = "Referer: " + m_referer + "\r\n";
+				headers += std::wstring(referer.begin(), referer.end());
+			}
+			else
+				headers += L"Referer: https://discord.com/channels/@me\r\n";
+			if (!m_title.empty())
+			{
+				std::string title = "X-Title: " + m_title + "\r\n";
+				headers += std::wstring(title.begin(), title.end());
+			}
 		}
 		for (size_t i = 0; i < extra.size(); i++)
 		{

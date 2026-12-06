@@ -48,7 +48,7 @@ namespace AvirA
 		void Attach(C_DiscordClient* client);
 		bool RefreshGuilds(std::string& error);
 		bool RefreshChannels(S_GuildEntry& entry, std::string& error);
-		bool RefreshAllChannels(std::string& error, std::atomic<int>* done = nullptr);
+		bool RefreshAllChannels(std::string& error, std::atomic<int>* done = nullptr, bool favorites_only = false);
 		void SetFavorite(const std::string& id, bool value);
 		bool Favorite(const std::string& id) const;
 		std::vector<std::string> Favorites() const;

@@ -252,6 +252,64 @@ namespace AvirA
 		return true;
 	}
 
+	bool C_DiscordClient::FetchChannel(const std::string& id, S_Channel& out, std::string& error, std::string* recipient)
+	{
+		error.clear();
+		if (id.empty())
+		{
+			error = "Empty channel id";
+			return false;
+		}
+		S_HttpResult result = m_http.Get("/channels/" + id);
+		if (!result.m_ok)
+		{
+			error = ShortError(result);
+			return false;
+		}
+		C_Json root = C_Json::Parse(result.m_body);
+		if (root.m_type != E_JsonType::Dict)
+		{
+			error = "Invalid channel response";
+			return false;
+		}
+		out = S_Channel();
+		out.m_id = root.GetText("id");
+		out.m_guild = root.GetText("guild_id");
+		out.m_name = root.GetText("name");
+		out.m_kind = (int)root.GetInt("type", 0);
+		if (recipient)
+		{
+			recipient->clear();
+			const C_Json* users = root.Find("recipients");
+			if (users && users->m_type == E_JsonType::List && !users->m_list.empty())
+			{
+				*recipient = users->m_list[0].GetText("global_name");
+				if (recipient->empty())
+					*recipient = users->m_list[0].GetText("username");
+			}
+		}
+		if (out.m_name.empty() && recipient && !recipient->empty())
+			out.m_name = *recipient;
+		if (out.m_name.empty())
+			out.m_name = out.m_guild.empty() ? "DM" : ("channel-" + id.substr(0, 6));
+		return true;
+	}
+
+	bool C_DiscordClient::FetchGuildInfo(const std::string& id, S_Guild& out)
+	{
+		if (id.empty())
+			return false;
+		S_HttpResult result = m_http.Get("/guilds/" + id);
+		if (!result.m_ok)
+			return false;
+		C_Json root = C_Json::Parse(result.m_body);
+		if (root.m_type != E_JsonType::Dict)
+			return false;
+		out.m_id = root.GetText("id");
+		out.m_name = root.GetText("name");
+		return !out.m_name.empty();
+	}
+
 	bool C_DiscordClient::FetchDMs(std::vector<S_Channel>& out)
 	{
 		out.clear();
@@ -398,15 +456,37 @@ namespace AvirA
 		std::string path = "/channels/" + channel + "/messages?limit=" + FormatI32(limit > 100 ? 100 : (limit <= 0 ? 50 : limit));
 		if (!before.empty())
 			path += "&before=" + before;
-		S_HttpResult result = m_http.Get(path);
-		if (!result.m_ok)
-			return false;
-		C_Json root = C_Json::Parse(result.m_body);
-		if (root.m_type != E_JsonType::List)
-			return false;
-		for (size_t i = 0; i < root.m_list.size(); i++)
-			out.push_back(root.m_list[i]);
-		return true;
+		for (int attempt = 0; attempt < 3; attempt++)
+		{
+			if (attempt)
+				std::this_thread::sleep_for(std::chrono::milliseconds(attempt == 1 ? 1000 : 2500));
+			S_HttpResult result = m_http.Get(path);
+			if (!result.m_ok)
+			{
+				if (result.m_status == 429 && attempt < 2)
+				{
+					C_Json root = C_Json::Parse(result.m_body);
+					double wait = 1.0;
+					const C_Json* found = root.Find("retry_after");
+					if (found && found->m_type == E_JsonType::Number)
+						wait = found->m_number;
+					if (wait < 0.2)
+						wait = 0.5;
+					if (wait > 5.0)
+						wait = 5.0;
+					std::this_thread::sleep_for(std::chrono::milliseconds((int)(wait * 1000)));
+					continue;
+				}
+				return false;
+			}
+			C_Json root = C_Json::Parse(result.m_body);
+			if (root.m_type != E_JsonType::List)
+				return false;
+			for (size_t i = 0; i < root.m_list.size(); i++)
+				out.push_back(root.m_list[i]);
+			return true;
+		}
+		return false;
 	}
 
 	bool C_DiscordClient::FetchMyMessages(const std::string& channel, const std::string& me, int limit, std::vector<S_Message>& out)
@@ -815,17 +895,33 @@ namespace AvirA
 
 	bool C_DiscordClient::PlaySoundboard(const std::string& channel, const std::string& sound_id, const std::string& source_guild, std::string& error)
 	{
-		C_Json body = C_Json::MakeDict();
-		body.Set("sound_id", sound_id);
-		if (!source_guild.empty())
-			body.Set("source_guild_id", source_guild);
-		S_HttpResult result = m_http.PostJson("/channels/" + channel + "/send-soundboard-sound", body.Dump());
-		if (!result.m_ok)
+		for (int attempt = 0; attempt < 3; attempt++)
 		{
+			C_Json body = C_Json::MakeDict();
+			body.Set("sound_id", sound_id);
+			if (!source_guild.empty())
+				body.Set("source_guild_id", source_guild);
+			S_HttpResult result = m_http.PostJson("/channels/" + channel + "/send-soundboard-sound", body.Dump());
+			if (result.m_ok)
+				return true;
+			if (result.m_status == 429)
+			{
+				int wait = (int)C_Json::Parse(result.m_body).GetInt("retry_after", 1);
+				if (wait < 1) wait = 1;
+				if (wait > 10) wait = 10;
+				std::this_thread::sleep_for(std::chrono::milliseconds(wait * 1000));
+				continue;
+			}
+			if (result.m_status >= 500 && attempt < 2)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(400 * (attempt + 1)));
+				continue;
+			}
 			error = ShortError(result);
 			return false;
 		}
-		return true;
+		error = "Soundboard rate limited";
+		return false;
 	}
 
 	std::string C_DiscordClient::UrlEncode(const std::string& text)
@@ -1207,7 +1303,9 @@ namespace AvirA
 					if (sound.m_id.empty())
 						sound.m_id = list->m_list[i].GetText("id");
 					sound.m_name = list->m_list[i].GetText("name");
-					sound.m_guild = guild;
+					sound.m_guild = list->m_list[i].GetText("guild_id");
+					if (sound.m_guild.empty())
+						sound.m_guild = guild;
 					if (!sound.m_id.empty())
 						out.push_back(sound);
 				}
