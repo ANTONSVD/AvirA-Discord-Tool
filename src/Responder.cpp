@@ -10,6 +10,19 @@ namespace AvirA
 
 	static const char* kAiPersona = "You are a helpful assistant answering inside a Discord chat. Write clear formal plain text: complete sentences, precise and informative, like a standard AI assistant reply. No markdown lists, no headers, no bullet points.";
 
+	static u64 SnowflakeMillis(const std::string& id)
+	{
+		try
+		{
+			u64 snow = std::stoull(id);
+			return (snow >> 22) + 1420070400000ull;
+		}
+		catch (...)
+		{
+			return 0;
+		}
+	}
+
 	static std::string Utf8Lowered(const std::string& text)
 	{
 		std::string out;
@@ -1274,7 +1287,11 @@ namespace AvirA
 		bool expected = false;
 		if (!m_running.compare_exchange_strong(expected, true))
 			return;
-		m_started_at = NowSeconds();
+		m_started_ms = NowMillis();
+		{
+			std::lock_guard<std::mutex> guard(m_lock);
+			m_batches.clear();
+		}
 		srand((unsigned)(NowMillis() & 0xFFFFFFFFu));
 		m_alive = std::make_shared<std::atomic<bool>>(true);
 		m_thread = std::thread(&C_Responder::Worker, this);
@@ -1291,6 +1308,11 @@ namespace AvirA
 			std::this_thread::sleep_for(std::chrono::milliseconds(25));
 		std::unique_lock<std::mutex> guard(m_task_lock);
 		m_task_cv.wait(guard, [this]() { return m_tasks == 0; });
+		{
+			std::lock_guard<std::mutex> batch_guard(m_lock);
+			m_batches.clear();
+		}
+		m_started_ms = 0;
 	}
 
 	bool C_Responder::Running() const
@@ -1305,6 +1327,8 @@ namespace AvirA
 		bool expected = false;
 		if (!m_polling.compare_exchange_strong(expected, true))
 			return;
+		if (m_started_ms.load() == 0)
+			m_started_ms = NowMillis();
 		try
 		{
 			std::vector<S_Channel> channels = WatchedChannels();
@@ -1376,7 +1400,7 @@ namespace AvirA
 	{
 		std::string after;
 		bool first = false;
-		u64 started = 0;
+		u64 started_ms = 0;
 		S_Settings snap;
 		std::vector<S_ResponderAccount> writers;
 		std::string my_id;
@@ -1388,7 +1412,7 @@ namespace AvirA
 				after = found->second;
 			else
 				first = true;
-			started = m_started_at;
+			started_ms = m_started_ms.load();
 			snap.m_reply_mine = m_reply_mine;
 			snap.m_mention_me = m_mention_me;
 			snap.m_typing = m_typing_on;
@@ -1480,8 +1504,12 @@ namespace AvirA
 			}
 			if (author_id.empty() || bot)
 				continue;
-			if (first && started > 0 && C_DiscordClient::SnowflakeTime(message_id) < started)
-				continue;
+			if (started_ms > 0)
+			{
+				u64 message_ms = SnowflakeMillis(message_id);
+				if (message_ms > 0 && message_ms < started_ms)
+					continue;
+			}
 			bool triggered = false;
 			std::string reason;
 			if (channel.m_kind == 1 || channel.m_kind == 3)

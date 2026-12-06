@@ -250,7 +250,7 @@ namespace AvirA
 		std::atomic<bool> m_running = false;
 		std::atomic<bool> m_polling = false;
 		std::shared_ptr<std::atomic<bool>> m_alive;
-		u64 m_started_at = 0;
+		std::atomic<u64> m_started_ms = 0;
 		u64 m_writer_rr = 0;
 	};
 }
